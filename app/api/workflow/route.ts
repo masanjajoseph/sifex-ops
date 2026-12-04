@@ -5,7 +5,6 @@ import { workflowEngine } from "@/lib/workflow-engine";
 import { getModuleForStatus, findTransition } from "@/lib/workflow-engine/definitions";
 import { getAvailableActions, ActionContext } from "@/lib/workflow-engine/actions";
 import { WorkflowContext, WorkflowModule } from "@/lib/workflow-engine/types";
-import { CargoStatus, WorkflowStage } from "@/types/cargo-domain";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -146,30 +145,6 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     if (attachedElsewhere.length > 0) {
       return apiError(new AppError(`${attachedElsewhere.length} selected House AWB(s) already belong to another Master AWB.`, 400, "VALIDATION_ERROR"));
     }
-
-    await prisma.houseAWB.updateMany({
-      where: { id: { in: hawbs.map(h => h.id) }, deletedAt: null },
-      data: {
-        masterAWBId: entityId,
-        workflowStatus: "ASSIGNED",
-        cargoStatus: CargoStatus.RCS,
-        workflowStage: WorkflowStage.EXPORT,
-      },
-    });
-
-    // Keep the MAWB totals in sync with everything now inside the bag.
-    const totals = await prisma.houseAWB.aggregate({
-      where: { masterAWBId: entityId, deletedAt: null },
-      _sum: { pieces: true, weight: true, volume: true },
-    });
-    await prisma.masterAWB.update({
-      where: { id: entityId },
-      data: {
-        awbPieces: totals._sum.pieces || 0,
-        awbWeight: totals._sum.weight || 0,
-        volume: totals._sum.volume || 0,
-      },
-    });
 
     const context: WorkflowContext = {
       entityType: entityType as WorkflowContext["entityType"],

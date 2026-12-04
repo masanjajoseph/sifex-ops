@@ -128,7 +128,7 @@ export class WorkflowEngine {
 
     const action = (context as any).action || "";
     const transition = findTransition(fromStatus, action);
-    if (!transition) {
+    if (!transition || transition.to !== toStatus) {
       throw new AppError(`Invalid transition: ${fromStatus} → ${toStatus} for action ${action}`, 400, "INVALID_TRANSITION");
     }
 
@@ -155,6 +155,19 @@ export class WorkflowEngine {
     });
 
     const result = await prisma.$transaction(async (tx) => {
+      // The API reads the status before constructing its context, but another
+      // operator can complete a transition in between. Re-check inside the
+      // transaction so stale requests can never overwrite a newer workflow
+      // state or manufacture a timeline transition from the wrong status.
+      const persistedStatus = await this.getPersistedWorkflowStatus(tx, entityType, entityId);
+      if (persistedStatus !== fromStatus) {
+        throw new AppError(
+          `Stale workflow transition: expected ${fromStatus}, current status is ${persistedStatus ?? "unknown"}`,
+          409,
+          "STALE_WORKFLOW_TRANSITION",
+        );
+      }
+
       const cargoStatus = action === "GENERATE_MANIFEST" && fromStatus === "LOADED"
         // Manifesting after loading must not erase the fact that cargo is loaded.
         ? CargoStatus.LOADED
@@ -231,6 +244,45 @@ export class WorkflowEngine {
         });
       }
 
+      if (action === "ASSIGN_HAWB" && entityType === "MasterAWB") {
+        const houseAWBIds = context.relatedHaWbIds ?? [];
+        if (houseAWBIds.length === 0) {
+          throw new AppError("Select at least one House AWB to assign.", 400, "VALIDATION_ERROR");
+        }
+
+        // Attach and transition the selected HAWBs in the same transaction as
+        // the MAWB state change. This prevents a failed workflow transition
+        // from leaving HAWBs assigned without its parent transition/audit.
+        const attached = await tx.houseAWB.updateMany({
+          where: {
+            id: { in: houseAWBIds },
+            deletedAt: null,
+            OR: [{ masterAWBId: null }, { masterAWBId: entityId }],
+          },
+          data: { masterAWBId: entityId },
+        });
+        if (attached.count !== houseAWBIds.length) {
+          throw new AppError(
+            "One or more House AWBs were assigned to another Master AWB. Refresh and try again.",
+            409,
+            "STALE_WORKFLOW_TRANSITION",
+          );
+        }
+
+        const totals = await tx.houseAWB.aggregate({
+          where: { masterAWBId: entityId, deletedAt: null },
+          _sum: { pieces: true, weight: true, volume: true },
+        });
+        await tx.masterAWB.update({
+          where: { id: entityId },
+          data: {
+            awbPieces: totals._sum.pieces || 0,
+            awbWeight: totals._sum.weight || 0,
+            volume: totals._sum.volume || 0,
+          },
+        });
+      }
+
       await this.updateStatus(tx, entityType, entityId, toStatus, cargoStatus, workflowStage, {
         hawbToStatus: hawbStatus,
         relatedHaWbIds: context.relatedHaWbIds,
@@ -255,7 +307,7 @@ export class WorkflowEngine {
           action,
           ...metadata,
         },
-      });
+      }, tx);
 
       await tx.shipmentTimeline.create({
         data: {
@@ -302,7 +354,7 @@ export class WorkflowEngine {
               action,
               parentAction: action,
             },
-          });
+          }, tx);
 
           await tx.shipmentTimeline.create({
             data: {
@@ -451,7 +503,7 @@ export class WorkflowEngine {
             });
           }
         }
-        await this.syncShipmentDelivery(tx, entityId, toStatus);
+        await this.syncShipmentDelivery(tx, entityId, toStatus, userId);
       }
 
       if (toStatus === "STORED" && (action === "ASSIGN_SHELF" || action === "ASSIGN_BIN")) {
@@ -537,7 +589,7 @@ export class WorkflowEngine {
             chained: true,
             ...metadata,
           },
-        });
+        }, tx);
 
         await tx.shipmentTimeline.create({
           data: {
@@ -685,6 +737,50 @@ export class WorkflowEngine {
     return (user as any).userRoles?.some((ur: any) =>
       ur.role.rolePermissions.some((rp: any) => rp.permission.code === permission)
     );
+  }
+
+  /** Read the authoritative workflow status while inside the transition transaction. */
+  private async getPersistedWorkflowStatus(
+    tx: any,
+    entityType: string,
+    entityId: string,
+  ): Promise<string | null> {
+    if (entityType === "MasterAWB") {
+      const row = await tx.masterAWB.findFirst({
+        where: { id: entityId, deletedAt: null },
+        select: { workflowStatus: true },
+      });
+      return row?.workflowStatus ?? null;
+    }
+    if (entityType === "HouseAWB") {
+      const row = await tx.houseAWB.findFirst({
+        where: { id: entityId, deletedAt: null },
+        select: { workflowStatus: true },
+      });
+      return row?.workflowStatus ?? null;
+    }
+    if (entityType === "BillingRecord") {
+      const row = await tx.billingRecord.findFirst({
+        where: { id: entityId, deletedAt: null },
+        select: { status: true },
+      });
+      return row?.status ?? null;
+    }
+    if (entityType === "DeliveryAssignment") {
+      const row = await tx.deliveryAssignment.findFirst({
+        where: { id: entityId, deletedAt: null },
+        select: { status: true },
+      });
+      return row?.status ?? null;
+    }
+    if (entityType === "DeliveryTask") {
+      const row = await tx.deliveryTask.findFirst({
+        where: { id: entityId, deletedAt: null },
+        select: { status: true },
+      });
+      return row?.status ?? null;
+    }
+    return null;
   }
 
   private async updateStatus(
@@ -863,6 +959,14 @@ export class WorkflowEngine {
         data: { billingStatus: "WAITING_PAYMENT" as any },
       });
     } else if (entityType === "MasterAWB") {
+      // A billing record may already identify the paying customer for this
+      // consolidation. Reuse it for any missing HAWB invoice instead of
+      // blindly billing the shipper.
+      const existingBillingCustomer = await tx.billingRecord.findFirst({
+        where: { masterAWBId: entityId, deletedAt: null, customerId: { not: null } },
+        select: { customerId: true },
+        orderBy: { createdAt: "asc" },
+      });
       const hawbs = await tx.houseAWB.findMany({
         where: { masterAWBId: entityId, deletedAt: null },
         include: { masterAWB: true },
@@ -878,7 +982,7 @@ export class WorkflowEngine {
             createdById: userId,
             houseAWBId: hawb.id,
             masterAWBId: entityId,
-            customerId: hawb.shipperId,
+            customerId: existingBillingCustomer?.customerId ?? hawb.shipperId,
             status: "WAITING_PAYMENT",
             totalAmount: hawb.freight || 0,
             currency: hawb.currency,
@@ -909,6 +1013,11 @@ export class WorkflowEngine {
     entityId: string,
     userId: string,
   ): Promise<void> {
+    // taskNumber is a human-readable sequential identifier with a database
+    // unique constraint. Serialise allocation so simultaneous payment
+    // confirmations cannot both choose the same next count.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(84621)`;
+
     if (entityType === "BillingRecord") {
       const record = await tx.billingRecord.findUnique({
         where: { id: entityId },
@@ -923,6 +1032,14 @@ export class WorkflowEngine {
       const hawb = record.houseAWB;
       if (!hawb) return;
 
+      // A payment can be confirmed more than once (manual retry, provider
+      // callback, or the BillingRecord workflow). The task is the delivery
+      // work item, therefore it must be unique per active HAWB.
+      const existingTask = await tx.deliveryTask.findFirst({
+        where: { houseAWBId: hawb.id, deletedAt: null },
+        select: { id: true },
+      });
+
       await tx.houseAWB.update({
         where: { id: hawb.id },
         data: {
@@ -935,20 +1052,25 @@ export class WorkflowEngine {
         },
       });
 
-      const taskCount = await tx.deliveryTask.count();
-      const taskNumber = `TASK-${String(taskCount + 1).padStart(6, '0')}`;
+      if (!existingTask) {
+        const taskCount = await tx.deliveryTask.count();
+        const taskNumber = `TASK-${String(taskCount + 1).padStart(6, '0')}`;
 
-      await tx.deliveryTask.create({
-        data: {
-          taskNumber,
-          houseAWBId: hawb.id,
-          masterAWBId: hawb.masterAWBId,
-          customerName: hawb.receiver?.name || null,
-          deliveryAddress: hawb.receiver?.address || null,
-          status: "WAITING_ASSIGNMENT",
-          createdById: userId,
-        },
-      });
+        await tx.deliveryTask.create({
+          data: {
+            taskNumber,
+            houseAWBId: hawb.id,
+            masterAWBId: hawb.masterAWBId,
+            billingRecordId: record.id,
+            customerId: record.customerId,
+            customerName: hawb.receiver?.name || null,
+            customerPhone: hawb.receiver?.phone || null,
+            deliveryAddress: hawb.receiver?.address || null,
+            status: "WAITING_ASSIGNMENT",
+            createdById: userId,
+          },
+        });
+      }
     }
 
     if (entityType === "MasterAWB") {
@@ -956,6 +1078,16 @@ export class WorkflowEngine {
         where: { masterAWBId: entityId, deletedAt: null },
         include: { receiver: true },
       });
+      const billings = await tx.billingRecord.findMany({
+        where: { masterAWBId: entityId, deletedAt: null },
+        select: { id: true, houseAWBId: true, customerId: true },
+      });
+      type DeliveryBilling = { id: string; houseAWBId: string | null; customerId: string | null };
+      const billingByHawbId = new Map<string, DeliveryBilling>(
+        (billings as DeliveryBilling[])
+          .filter((billing) => billing.houseAWBId)
+          .map((billing): [string, DeliveryBilling] => [billing.houseAWBId!, billing]),
+      );
 
       let taskCount = await tx.deliveryTask.count();
 
@@ -967,12 +1099,16 @@ export class WorkflowEngine {
         if (existing) continue;
 
         taskCount += 1;
+        const billing = billingByHawbId.get(hawb.id);
         await tx.deliveryTask.create({
           data: {
             taskNumber: `TASK-${String(taskCount).padStart(6, '0')}`,
             houseAWBId: hawb.id,
             masterAWBId: entityId,
+            billingRecordId: billing?.id,
+            customerId: billing?.customerId,
             customerName: hawb.receiver?.name || null,
+            customerPhone: hawb.receiver?.phone || null,
             deliveryAddress: hawb.receiver?.address || null,
             status: "WAITING_ASSIGNMENT",
             createdById: userId,
@@ -1000,6 +1136,7 @@ export class WorkflowEngine {
     tx: any,
     taskId: string,
     taskStatus: string,
+    userId: string,
   ): Promise<void> {
     const task = await tx.deliveryTask.findUnique({
       where: { id: taskId },
@@ -1019,6 +1156,10 @@ export class WorkflowEngine {
     if (!mapped) return;
 
     if (task.houseAWBId) {
+      const hawb = await tx.houseAWB.findUnique({
+        where: { id: task.houseAWBId },
+        select: { workflowStatus: true },
+      });
       await tx.houseAWB.update({
         where: { id: task.houseAWBId },
         data: {
@@ -1030,18 +1171,111 @@ export class WorkflowEngine {
             : {}),
         },
       });
+
+      if (hawb && hawb.workflowStatus !== mapped.workflowStatus) {
+        await this.recordDerivedShipmentTransition(
+          tx,
+          "HouseAWB",
+          task.houseAWBId,
+          hawb.workflowStatus,
+          mapped.workflowStatus,
+          mapped.stage,
+          mapped.cargoStatus,
+          taskStatus,
+          userId,
+        );
+      }
     }
 
     if (task.masterAWBId) {
-      await tx.masterAWB.update({
-        where: { id: task.masterAWBId },
-        data: {
-          workflowStatus: mapped.workflowStatus,
-          cargoStatus: mapped.cargoStatus,
-          workflowStage: mapped.stage,
-        },
+      // A MAWB can contain several delivery tasks. Do not mark the whole
+      // consignment delivered when only one HAWB reaches that state.
+      const tasks = await tx.deliveryTask.findMany({
+        where: { masterAWBId: task.masterAWBId, deletedAt: null },
+        select: { status: true },
       });
+      const statuses = tasks.map((deliveryTask: { status: string }) => deliveryTask.status);
+      let masterMapped: { workflowStatus: string; cargoStatus: CargoStatus; stage: WorkflowStage } | undefined;
+
+      if (statuses.length > 0 && statuses.every((status: string) => status === "COMPLETED")) {
+        masterMapped = deliveryStatusMap.COMPLETED;
+      } else if (statuses.length > 0 && statuses.every((status: string) => ["DELIVERED", "COMPLETED"].includes(status))) {
+        masterMapped = deliveryStatusMap.DELIVERED;
+      } else if (statuses.some((status: string) => ["STARTED", "ARRIVED"].includes(status))) {
+        masterMapped = deliveryStatusMap.STARTED;
+      } else if (statuses.some((status: string) => status === "ASSIGNED")) {
+        masterMapped = deliveryStatusMap.ASSIGNED;
+      }
+
+      if (masterMapped) {
+        const master = await tx.masterAWB.findUnique({
+          where: { id: task.masterAWBId },
+          select: { workflowStatus: true },
+        });
+        await tx.masterAWB.update({
+          where: { id: task.masterAWBId },
+          data: {
+            workflowStatus: masterMapped.workflowStatus,
+            cargoStatus: masterMapped.cargoStatus,
+            workflowStage: masterMapped.stage,
+          },
+        });
+        if (master && master.workflowStatus !== masterMapped.workflowStatus) {
+          await this.recordDerivedShipmentTransition(
+            tx,
+            "MasterAWB",
+            task.masterAWBId,
+            master.workflowStatus,
+            masterMapped.workflowStatus,
+            masterMapped.stage,
+            masterMapped.cargoStatus,
+            taskStatus,
+            userId,
+          );
+        }
+      }
     }
+  }
+
+  /** Audit and timeline entry for shipment state derived from a delivery task. */
+  private async recordDerivedShipmentTransition(
+    tx: any,
+    entityType: "MasterAWB" | "HouseAWB",
+    entityId: string,
+    oldStatus: string,
+    newStatus: string,
+    workflowStage: WorkflowStage,
+    cargoStatus: CargoStatus,
+    taskStatus: string,
+    userId: string,
+  ): Promise<void> {
+    const action = `delivery_task:${taskStatus}`;
+    await createAuditLog({
+      userId,
+      action: "UPDATE",
+      entity: entityType,
+      entityId,
+      workflowStage,
+      oldStatus,
+      newStatus,
+      metadata: { derivedFrom: "DeliveryTask", taskStatus, cargoStatus, action },
+    }, tx);
+    await tx.shipmentTimeline.create({
+      data: {
+        aggregateId: entityId,
+        aggregateType: entityType,
+        eventType: `workflow.delivery.${newStatus.toLowerCase()}`,
+        title: `Delivery: ${newStatus.replace(/_/g, " ")}`,
+        description: `Updated from delivery task status ${taskStatus}`,
+        userId,
+        workflowStage,
+        oldStatus,
+        newStatus,
+        action,
+        visibility: "INTERNAL",
+        metadata: { derivedFrom: "DeliveryTask", taskStatus, cargoStatus },
+      },
+    });
   }
 
   private async executeAutoTransitions(
@@ -1085,7 +1319,7 @@ export class WorkflowEngine {
               action,
               autoTriggered: true,
             },
-          });
+          }, tx);
 
           await tx.shipmentTimeline.create({
             data: {

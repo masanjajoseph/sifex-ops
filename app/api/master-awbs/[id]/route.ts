@@ -2,9 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler, NotFoundError, AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
-import { CargoStatus } from "@/types/cargo-domain";
-import { syncWorkflowStageOnStatusChange } from "@/features/cargo/workflows/workflow-stage.workflow";
-import { createAuditLog } from "@/services/audit";
 import { workflowEngine } from "@/lib/workflow-engine";
 import { getModuleForStatus, findTransitionByStatuses } from "@/lib/workflow-engine/definitions";
 import { WorkflowContext } from "@/lib/workflow-engine/types";
@@ -100,6 +97,16 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
     }
   }
 
+  // Cargo status is an audited state-machine transition, never a generic PATCH
+  // field. Clients must call /api/workflow with an allowed action.
+  if (data.cargoStatus && existing.cargoStatus !== data.cargoStatus) {
+    return apiError(new AppError(
+      "cargoStatus is managed by the Workflow Engine. Use /api/workflow with an allowed action.",
+      400,
+      "WORKFLOW_MANAGED_FIELD",
+    ));
+  }
+
   if (data.workflowStatus && existing.workflowStatus !== data.workflowStatus) {
     const transition = findTransitionByStatuses(existing.workflowStatus, data.workflowStatus as string);
     if (transition) {
@@ -131,100 +138,7 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
   // through the generic PATCH path.
   delete data.workflowStatus;
   delete data.workflowStage;
-
-  if (data.cargoStatus && existing.cargoStatus !== data.cargoStatus) {
-    const newStatus = data.cargoStatus as CargoStatus;
-    const oldStatus = existing.cargoStatus;
-
-    await prisma.houseAWB.updateMany({
-      where: { masterAWBId: id, deletedAt: null },
-      data: { cargoStatus: newStatus },
-    });
-
-    await syncWorkflowStageOnStatusChange("MasterAWB", id, newStatus, session.user.id!);
-
-    const hawbEvents = (existing as any).houseAWBs?.map((h: any) => ({
-      entityType: "HouseAWB" as const,
-      entityId: h.id,
-      eventType: String(newStatus),
-      status: newStatus,
-      title: `Status changed to ${newStatus.replace(/_/g, ' ')}`,
-      userId: session.user.id!,
-      createdAt: new Date(),
-    })) || [];
-
-    await prisma.trackingEvent.createMany({
-      data: [
-        {
-          entityType: "MasterAWB",
-          entityId: id,
-          eventType: String(newStatus),
-          status: newStatus,
-          title: `Status changed to ${newStatus.replace(/_/g, ' ')}`,
-          userId: session.user.id!,
-          createdAt: new Date(),
-        },
-        ...hawbEvents,
-      ],
-    });
-
-    await createAuditLog({
-      userId: session.user.id!,
-      action: "UPDATE",
-      entity: "MasterAWB",
-      entityId: id,
-      metadata: {
-        field: "cargoStatus",
-        oldValue: oldStatus,
-        newValue: newStatus,
-      },
-    });
-  }
-
-  if (data.cargoStatus === 'RELEASED' && existing.cargoStatus !== 'RELEASED') {
-    const hawbs = await prisma.houseAWB.findMany({
-      where: { masterAWBId: id, deletedAt: null },
-    });
-
-    // The paying customer may already have been captured on another billing
-    // record for this shipment. Prefer that over the shipper (who is not
-    // necessarily the party being invoiced).
-    const existingBillingCustomer = await prisma.billingRecord.findFirst({
-      where: { masterAWBId: id, deletedAt: null, customerId: { not: null } },
-      select: { customerId: true },
-      orderBy: { createdAt: "asc" },
-    });
-
-    for (const hawb of hawbs) {
-      const existingBill = await prisma.billingRecord.findFirst({
-        where: { houseAWBId: hawb.id, deletedAt: null },
-      });
-      if (existingBill) continue;
-
-      await prisma.billingRecord.create({
-        data: {
-          createdById: session.user.id,
-          houseAWBId: hawb.id,
-          masterAWBId: id,
-          customerId: existingBillingCustomer?.customerId ?? hawb.shipperId,
-          status: 'WAITING_PAYMENT',
-          totalAmount: hawb.freight,
-          currency: hawb.currency,
-          billingCharges: {
-            create: [
-              { type: 'AIRLINE_FREIGHT', amount: hawb.freight, currency: hawb.currency, description: `Air freight (${hawb.freightRate}/kg × ${hawb.chargeableWeight} kg)` },
-            ],
-          },
-        },
-      });
-
-      await prisma.houseAWB.update({
-        where: { id: hawb.id },
-        data: { billingStatus: 'WAITING_PAYMENT' as any },
-      });
-    }
-    data.billingStatus = 'WAITING_PAYMENT';
-  }
+  delete data.cargoStatus;
 
   const updated = await prisma.masterAWB.update({
     where: { id },

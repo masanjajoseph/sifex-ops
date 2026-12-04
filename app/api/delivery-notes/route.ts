@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
-import { CargoStatus } from "@/types/cargo-domain";
+import { createAuditLog } from "@/services/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -70,22 +70,19 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     },
   });
 
-  const isPickup = body.deliveryType === "PICKUP";
-  await prisma.houseAWB.update({
-    where: { id: body.houseAWBId },
-    data: { cargoStatus: isPickup ? CargoStatus.PICKED_UP : CargoStatus.OUT_FOR_DELIVERY },
-  });
-
-  await prisma.trackingEvent.create({
-    data: {
-      entityType: "HouseAWB",
-      entityId: body.houseAWBId,
-      eventType: isPickup ? "PICKED_UP" : "OUT_FOR_DELIVERY",
-      status: isPickup ? CargoStatus.PICKED_UP : CargoStatus.OUT_FOR_DELIVERY,
-      title: isPickup ? "Picked up by customer" : "Out for delivery",
-      description: `Delivery note created. Recipient: ${body.recipientName}`,
-      userId: session.user.id!,
-      createdAt: new Date(),
+  // A delivery note is evidence/documentation, not a shipment transition.
+  // DeliveryTask START_DELIVERY is the single workflow action that moves the
+  // HAWB to OUT_FOR_DELIVERY and writes its timeline/audit records.
+  await createAuditLog({
+    userId: session.user.id!,
+    action: "CREATE",
+    entity: "DeliveryNote",
+    entityId: note.id,
+    metadata: {
+      houseAWBId: body.houseAWBId,
+      deliveryType: note.deliveryType,
+      signed: Boolean(body.signature),
+      recipientName: body.recipientName,
     },
   });
 
