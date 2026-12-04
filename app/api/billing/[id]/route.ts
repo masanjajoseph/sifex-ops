@@ -283,6 +283,50 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
     });
   }
 
+  // Both payment endpoints must hand the HAWB to delivery through a single,
+  // idempotent task. The Workflow Engine may already have created one via its
+  // BillingRecord transition, so only create a task when none exists.
+  if (existing.houseAWBId && newStatus === "PAID") {
+    const existingTask = await prisma.deliveryTask.findFirst({
+      where: { houseAWBId: existing.houseAWBId, deletedAt: null },
+      select: { id: true },
+    });
+
+    if (!existingTask) {
+      const hawb = await prisma.houseAWB.findUnique({
+        where: { id: existing.houseAWBId },
+        include: { receiver: true },
+      });
+      const taskCount = await prisma.deliveryTask.count();
+
+      await prisma.deliveryTask.create({
+        data: {
+          taskNumber: `TASK-${String(taskCount + 1).padStart(6, "0")}`,
+          houseAWBId: existing.houseAWBId,
+          masterAWBId: existing.masterAWBId,
+          customerId: existing.customerId,
+          customerName: hawb?.receiver?.name || null,
+          customerPhone: hawb?.receiver?.phone || null,
+          deliveryAddress: hawb?.receiver?.address || null,
+          status: "WAITING_ASSIGNMENT",
+          createdById: session.user.id,
+        },
+      });
+
+      // Mirror the primary payment path: the HAWB waits in the warehouse
+      // until a rider starts the delivery, so it stays visible there.
+      await prisma.houseAWB.update({
+        where: { id: existing.houseAWBId },
+        data: {
+          billingStatus: "PAID",
+          cargoStatus: "AWAITING_DELIVERY",
+          workflowStatus: "PAID",
+          workflowStage: "WAREHOUSE",
+        },
+      });
+    }
+  }
+
   await prisma.trackingEvent.create({
     data: {
       entityType: "BillingRecord",

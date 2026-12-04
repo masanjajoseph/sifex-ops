@@ -271,6 +271,13 @@ const warehouseQuickActions: Record<string, QuickAction[]> = {
     { id: "assign-bin", label: "Assign Bin", action: "ASSIGN_BIN", icon: "Grid3X3", variant: "outline", requiresPermission: "warehouse.update" },
     { id: "print-label", label: "Print Label", action: "PRINT_LABEL", icon: "Printer", variant: "outline", requiresPermission: "warehouse.view" },
   ],
+  // Import cargo that has been received into the warehouse (workflowStage
+  // WAREHOUSE) still needs the same storage actions as AWAITING_STORAGE.
+  [ImportWorkflowStatus.WAREHOUSE]: [
+    { id: "assign-shelf-warehouse", label: "Assign Shelf", action: "ASSIGN_SHELF", icon: "Layers", variant: "outline", requiresPermission: "warehouse.update" },
+    { id: "assign-bin-warehouse", label: "Assign Bin", action: "ASSIGN_BIN", icon: "Grid3X3", variant: "outline", requiresPermission: "warehouse.update" },
+    { id: "print-label-warehouse", label: "Print Label", action: "PRINT_LABEL", icon: "Printer", variant: "outline", requiresPermission: "warehouse.view" },
+  ],
   [WarehouseWorkflowStatus.STORED]: [
     { id: "view-shipment", label: "View Shipment", action: "VIEW_SHIPMENT", icon: "Package", variant: "ghost" },
     { id: "view-customer", label: "View Customer", action: "VIEW_CUSTOMER", icon: "User", variant: "ghost" },
@@ -281,7 +288,14 @@ const warehouseQuickActions: Record<string, QuickAction[]> = {
 
 const warehouseTransitions: WorkflowTransition[] = [
   { from: WarehouseWorkflowStatus.AWAITING_STORAGE, to: WarehouseWorkflowStatus.STORED, action: "ASSIGN_SHELF", requiredPermission: "warehouse.update", auditEvent: "warehouse.stored" },
+  { from: WarehouseWorkflowStatus.AWAITING_STORAGE, to: WarehouseWorkflowStatus.STORED, action: "ASSIGN_BIN", requiredPermission: "warehouse.update", auditEvent: "warehouse.stored" },
   { from: ImportWorkflowStatus.WAREHOUSE_RECEIVING, to: WarehouseWorkflowStatus.STORED, action: "ASSIGN_SHELF", requiredPermission: "warehouse.update", auditEvent: "warehouse.stored" },
+  { from: ImportWorkflowStatus.WAREHOUSE_RECEIVING, to: WarehouseWorkflowStatus.STORED, action: "ASSIGN_BIN", requiredPermission: "warehouse.update", auditEvent: "warehouse.stored" },
+  // Imported cargo is received into the warehouse with workflowStatus WAREHOUSE.
+  // The warehouse UI offers ASSIGN_SHELF/ASSIGN_BIN for this status, so both
+  // actions must be able to complete the storage step.
+  { from: ImportWorkflowStatus.WAREHOUSE, to: WarehouseWorkflowStatus.STORED, action: "ASSIGN_SHELF", requiredPermission: "warehouse.update", auditEvent: "warehouse.stored" },
+  { from: ImportWorkflowStatus.WAREHOUSE, to: WarehouseWorkflowStatus.STORED, action: "ASSIGN_BIN", requiredPermission: "warehouse.update", auditEvent: "warehouse.stored" },
   { from: WarehouseWorkflowStatus.STORED, to: WarehouseWorkflowStatus.INVOICE_GENERATED, action: "auto_invoice", requiredPermission: "system:auto", autoTrigger: true, auditEvent: "warehouse.invoice_generated", notificationEvent: "WAREHOUSE_INVOICE_GENERATED", notificationTargetModule: WorkflowModule.BILLING, notificationMessage: "Invoice generated. Waiting for payment." },
   { from: WarehouseWorkflowStatus.INVOICE_GENERATED, to: WarehouseWorkflowStatus.WAITING_PAYMENT, action: "auto_waiting_payment", requiredPermission: "system:auto", autoTrigger: true, auditEvent: "warehouse.waiting_payment" },
 ];
@@ -343,7 +357,7 @@ const deliveryTransitions: WorkflowTransition[] = [
   { from: DeliveryWorkflowStatus.DELIVERED, to: DeliveryWorkflowStatus.COMPLETED, action: "FINALIZE_DELIVERY", requiredPermission: "delivery.update", autoTrigger: true, auditEvent: "delivery.completed", notificationEvent: "DELIVERY_COMPLETED", notificationMessage: "Shipment successfully delivered.", sideEffects: [{ type: "UPDATE_RELATED", target: "workflowStage", data: { stage: "COMPLETED" } }] },
   { from: DeliveryWorkflowStatus.WAITING_ASSIGNMENT, to: DeliveryWorkflowStatus.ASSIGNED, action: "ASSIGN_RIDER", requiredPermission: "delivery.assign", auditEvent: "delivery.rider_assigned" },
   { from: DeliveryWorkflowStatus.ASSIGNED, to: DeliveryWorkflowStatus.STARTED, action: "START_DELIVERY", requiredPermission: "delivery.update", auditEvent: "delivery.started" },
-  { from: DeliveryWorkflowStatus.STARTED, to: DeliveryWorkflowStatus.ARRIVED, action: "ARRIVE_AT_DESTINATION", requiredPermission: "delivery.update", autoTrigger: true, auditEvent: "delivery.arrived" },
+  { from: DeliveryWorkflowStatus.STARTED, to: DeliveryWorkflowStatus.ARRIVED, action: "ARRIVE_AT_DESTINATION", requiredPermission: "delivery.update", auditEvent: "delivery.arrived" },
   { from: DeliveryWorkflowStatus.ARRIVED, to: DeliveryWorkflowStatus.DELIVERED, action: "CONFIRM_DELIVERY", requiredPermission: "delivery.update", auditEvent: "delivery.delivered" },
   { from: DeliveryWorkflowStatus.DELIVERED, to: DeliveryWorkflowStatus.COMPLETED, action: "COMPLETE_TASK", requiredPermission: "delivery.update", autoTrigger: true, auditEvent: "delivery.completed" },
   { from: DeliveryWorkflowStatus.WAITING_ASSIGNMENT, to: DeliveryWorkflowStatus.CANCELLED, action: "CANCEL_TASK", requiredPermission: "delivery.update", auditEvent: "delivery.cancelled" },

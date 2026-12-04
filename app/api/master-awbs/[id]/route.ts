@@ -185,6 +185,16 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
     const hawbs = await prisma.houseAWB.findMany({
       where: { masterAWBId: id, deletedAt: null },
     });
+
+    // The paying customer may already have been captured on another billing
+    // record for this shipment. Prefer that over the shipper (who is not
+    // necessarily the party being invoiced).
+    const existingBillingCustomer = await prisma.billingRecord.findFirst({
+      where: { masterAWBId: id, deletedAt: null, customerId: { not: null } },
+      select: { customerId: true },
+      orderBy: { createdAt: "asc" },
+    });
+
     for (const hawb of hawbs) {
       const existingBill = await prisma.billingRecord.findFirst({
         where: { houseAWBId: hawb.id, deletedAt: null },
@@ -196,7 +206,7 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
           createdById: session.user.id,
           houseAWBId: hawb.id,
           masterAWBId: id,
-          customerId: hawb.shipperId,
+          customerId: existingBillingCustomer?.customerId ?? hawb.shipperId,
           status: 'WAITING_PAYMENT',
           totalAmount: hawb.freight,
           currency: hawb.currency,

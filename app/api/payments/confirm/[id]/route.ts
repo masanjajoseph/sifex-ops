@@ -105,7 +105,9 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
 
   // Simplified flow: the MAWB normally stays in WAREHOUSE while each HAWB is
   // charged individually. Payment therefore has to hand that single HAWB to
-  // delivery on its own, otherwise the delivery team never sees it.
+  // delivery on its own, otherwise the delivery team never sees it. This is
+  // the only place the payment routes create a delivery task, and it is
+  // idempotent so re-confirming a payment can never create a duplicate.
   if (record.houseAWBId) {
     const existingTask = await prisma.deliveryTask.findFirst({
       where: { houseAWBId: record.houseAWBId, deletedAt: null },
@@ -124,7 +126,9 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
           taskNumber: `TASK-${String(taskCount + 1).padStart(6, "0")}`,
           houseAWBId: record.houseAWBId,
           masterAWBId: record.masterAWBId,
+          customerId: record.customerId,
           customerName: hawb?.receiver?.name || null,
+          customerPhone: hawb?.receiver?.phone || null,
           deliveryAddress: hawb?.receiver?.address || null,
           status: "WAITING_ASSIGNMENT",
           createdById: session.user.id,

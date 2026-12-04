@@ -5,19 +5,33 @@ import { processPendingEvents } from "@/lib/tcra/queue";
 
 export const dynamic = "force-dynamic";
 
+const ALLOWED_STATUSES = new Set(["PENDING", "PROCESSING", "SENT", "FAILED"]);
+
+function can(session: Awaited<ReturnType<typeof auth>>, permission: string): boolean {
+  if (!session?.user) return false;
+  return (
+    session.user.permissions?.includes(permission) === true ||
+    session.user.roles?.includes("SUPER_ADMIN") === true
+  );
+}
+
 export async function GET(request: NextRequest) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!can(session, "tcra.view")) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
   const searchParams = request.nextUrl.searchParams;
-  const status = searchParams.get("status");
-  const page = parseInt(searchParams.get("page") ?? "1");
-  const limit = parseInt(searchParams.get("limit") ?? "50");
+  const statusParam = searchParams.get("status");
+  const status = statusParam && ALLOWED_STATUSES.has(statusParam) ? statusParam : undefined;
+  const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(searchParams.get("limit") ?? "50", 10) || 50));
   const skip = (page - 1) * limit;
 
   const where = status ? { status } : {};
 
-  const [items, total] = await Promise.all([
+  const [items, total, grouped] = await Promise.all([
     prisma.tcraOutbox.findMany({
       where,
       orderBy: { createdAt: "desc" },
@@ -25,20 +39,36 @@ export async function GET(request: NextRequest) {
       take: limit,
     }),
     prisma.tcraOutbox.count({ where }),
+    prisma.tcraOutbox.groupBy({ by: ["status"], _count: { _all: true } }),
   ]);
 
-  return NextResponse.json({ items, total, page, limit });
+  const counts = Object.fromEntries(grouped.map((row) => [row.status, row._count._all]));
+
+  return NextResponse.json({ items, total, page, limit, counts });
 }
 
 export async function POST(request: NextRequest) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!can(session, "tcra.retry")) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
-  const body = await request.json();
-  const { action } = body;
+  const body = (await request.json().catch(() => ({}))) as { action?: string; id?: string };
+  const { action, id } = body;
 
   if (action === "retry") {
-    const processed = await processPendingEvents();
+    const where =
+      id && typeof id === "string"
+        ? { id, status: "FAILED" }
+        : { status: "FAILED" };
+
+    await prisma.tcraOutbox.updateMany({
+      where,
+      data: { status: "PENDING", error: null, attempts: 0 },
+    });
+
+    const processed = await processPendingEvents(50);
     return NextResponse.json({ processed });
   }
 

@@ -5,6 +5,13 @@ import { selfTestSignature } from "@/lib/tcra/signing";
 
 export const dynamic = "force-dynamic";
 
+function canViewTcra(session: Awaited<ReturnType<typeof auth>>): boolean {
+  return Boolean(
+    session?.user &&
+      (session.user.permissions?.includes("tcra.view") || session.user.roles?.includes("SUPER_ADMIN")),
+  );
+}
+
 function mask(value?: string): string | null {
   if (!value) return null;
   if (value.length <= 8) return "****";
@@ -14,6 +21,7 @@ function mask(value?: string): string | null {
 export async function GET() {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!canViewTcra(session)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   const integrationId = process.env.TCRA_INTEGRATION_ID ?? null;
   const tokenId = process.env.TCRA_TOKEN_ID ?? null;

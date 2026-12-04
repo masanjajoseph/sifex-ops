@@ -2272,6 +2272,7 @@ model SearchHistory {
 
 model TcraSnapshotLog {
   id           String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  operation    String?  @map("operation") // OT01..OT05: which operation this snapshot reconciles
   dateFrom     DateTime @map("date_from")
   dateTo       DateTime @map("date_to")
   totalEvents  Int      @default(0) @map("total_events")
@@ -2283,5 +2284,6 @@ model TcraSnapshotLog {
 
   @@index([status])
   @@index([createdAt])
+  @@index([operation])
   @@map("tcra_snapshot_logs")
 }

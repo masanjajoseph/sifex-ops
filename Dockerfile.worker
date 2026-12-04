@@ -4,7 +4,9 @@ WORKDIR /app
 RUN apk add --no-cache libc6-compat
 
 COPY package.json package-lock.json* ./
-RUN npm ci --only=production
+# tsx (the runner) and prisma (generate) are production dependencies, so the
+# production install contains everything jobs/runner.ts needs at runtime.
+RUN npm ci --omit=dev
 
 COPY . .
 

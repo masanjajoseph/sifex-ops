@@ -9,11 +9,15 @@ export const tcraWorker = createWorker("tcra", async (job) => {
       await processPendingEvents();
       break;
     case "send-snapshot": {
-      const { sendDailySnapshot } = await import("@/lib/tcra/snapshot");
-      const now = new Date();
-      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const endOfToday = new Date(startOfToday.getTime() + 86400000);
-      await sendDailySnapshot(startOfToday, endOfToday);
+      const { runSnapshotCycle, tcraDayWindow } = await import("@/lib/tcra/snapshot");
+      const { dateFrom, dateTo } = tcraDayWindow();
+      const results = await runSnapshotCycle(dateFrom, dateTo);
+      const failed = results.filter((result) => result.status === "FAILED");
+      if (failed.length > 0) {
+        throw new Error(
+          `TCRA snapshot failed for ${failed.map((result) => result.operation).join(", ")}`,
+        );
+      }
       break;
     }
     default:

@@ -9,7 +9,7 @@ import { getModuleForStatus, findTransition, WORKFLOW_DEFINITIONS, getHawbTarget
 import { WorkflowModule, WorkflowContext, WorkflowResult } from "./types";
 import { sendCrossModuleNotification } from "@/lib/notifications";
 import { enqueueEntity } from "@/lib/queue-engine";
-import { publishTcraEventsForHouseAWBs } from "@/lib/tcra/publish";
+import { publishTcraEventsForHouseAWBs, publishTcraRevenueForHouseAWBs } from "@/lib/tcra/publish";
 import { startSLATracking, completeSLATracking } from "@/lib/sla-engine";
 import { evaluateRulesForWorkflowTransition } from "@/lib/rules-engine";
 import { createActivityFeedEntry } from "@/lib/activity-feed";
@@ -599,6 +599,11 @@ export class WorkflowEngine {
       const hawbIds = await this.collectTcraHouseAWBIds(entityType, entityId, context);
       if (hawbIds.length > 0) {
         await publishTcraEventsForHouseAWBs(hawbIds);
+        // Payment/revenue transitions also report OT05. Deduplication in the
+        // publisher keeps this to one revenue batch per shipment.
+        if (entityType === "BillingRecord") {
+          await publishTcraRevenueForHouseAWBs(hawbIds);
+        }
       }
     } catch (error) {
       console.error("[TCRA] Post-transition event queue failed:", error);
@@ -633,6 +638,29 @@ export class WorkflowEngine {
         select: { houseAWBId: true },
       });
       return task?.houseAWBId ? [task.houseAWBId] : [];
+    }
+
+    if (entityType === "DeliveryAssignment") {
+      const assignment = await prisma.deliveryAssignment.findUnique({
+        where: { id: entityId },
+        select: { houseAWBId: true },
+      });
+      return assignment?.houseAWBId ? [assignment.houseAWBId] : [];
+    }
+
+    if (entityType === "BillingRecord") {
+      const record = await prisma.billingRecord.findUnique({
+        where: { id: entityId },
+        select: { houseAWBId: true, masterAWBId: true },
+      });
+      if (record?.houseAWBId) return [record.houseAWBId];
+      if (!record?.masterAWBId) return [];
+
+      const rows = await prisma.houseAWB.findMany({
+        where: { masterAWBId: record.masterAWBId, deletedAt: null },
+        select: { id: true },
+      });
+      return rows.map((row) => row.id);
     }
 
     return [];
