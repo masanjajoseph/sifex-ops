@@ -6,7 +6,8 @@ spring:
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: validate
+      # Existing schema is Prisma-managed; validate only once JPA mappings cover it.
+      ddl-auto: ${JPA_DDL_AUTO:none}
     properties:
       hibernate:
         jdbc:
@@ -41,3 +42,7 @@ sifex:
   release-version: ${SIFEX_RELEASE_VERSION:2.0.0-SNAPSHOT}
   cors:
     allowed-origins: ${SIFEX_CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  security:
+    jwt-secret: ${SIFEX_JWT_SECRET:${AUTH_SECRET:change-me-in-env-change-me-in-env-32-bytes}}
+    jwt-issuer: ${SIFEX_JWT_ISSUER:sifex-api}
+    jwt-expiry-seconds: ${SIFEX_JWT_EXPIRY_SECONDS:28800}
