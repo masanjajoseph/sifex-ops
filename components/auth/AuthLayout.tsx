@@ -3,7 +3,6 @@ import Image from "next/image";
 import { Logo } from "@/components/ui/Logo";
 import { LoginHero } from "./LoginHero";
 import { AuthCard } from "./AuthCard";
-import { SecurityBadge } from "./SecurityBadge";
 
 interface AuthLayoutProps {
   children: ReactNode;
@@ -67,12 +66,9 @@ export function AuthLayout({ children }: AuthLayoutProps) {
 
         {/* Footer */}
         <div className="px-4 lg:px-8 py-6 border-t border-border/50 bg-card">
-          <div className="max-w-[420px] mx-auto space-y-3">
-            <SecurityBadge />
-            <p className="text-xs text-muted-foreground text-center">
-              &copy; 2025 Sifex Courier. All rights reserved. Enterprise cargo operations platform.
-            </p>
-          </div>
+          <p className="text-xs text-muted-foreground text-center">
+            &copy; 2026 Sifex Courier. All rights reserved.
+          </p>
         </div>
       </div>
     </div>
