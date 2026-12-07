@@ -1,4 +1,4 @@
-const SHELL_CACHE = "sifex-v2-shell-2";
+const SHELL_CACHE = "sifex-v2-shell-3";
 const DATA_CACHE = "sifex-v2-data-1";
 const SHELL_ASSETS = [
   "/offline",
@@ -19,11 +19,32 @@ const CACHEABLE_API_PREFIXES = [
   "/api/customers",
 ];
 
+async function precacheOfflinePage(cache) {
+  try {
+    const response = await fetch("/offline", { cache: "reload" });
+    if (!response.ok) return;
+    await cache.put("/offline", response.clone());
+    const html = await response.text();
+    // Cache the chunk/stylesheet URLs referenced by the offline page itself so
+    // the fallback can boot without any network access.
+    const assets = new Set();
+    const pattern = /(?:src|href)="(\/_next\/static\/[^"]+)"/g;
+    let match;
+    while ((match = pattern.exec(html)) !== null) assets.add(match[1]);
+    await Promise.all([...assets].map((url) => cache.add(url).catch(() => undefined)));
+  } catch {
+    // Offline page stays lazily cached if this fails.
+  }
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then(async (cache) => {
+        await cache.addAll(SHELL_ASSETS).catch(() => undefined);
+        await precacheOfflinePage(cache);
+      })
       .catch(() => undefined),
   );
   self.skipWaiting();
@@ -55,6 +76,15 @@ async function networkFirstNavigation(request) {
     if (response.ok) {
       const cache = await caches.open(SHELL_CACHE);
       cache.put(request, response.clone()).catch(() => undefined);
+      return response;
+    }
+    // A reverse proxy reports 5xx when the app server is unreachable; that is
+    // effectively offline, so serve the last cached shell instead of an error.
+    if (response.status >= 500) {
+      const cached = await caches.match(request);
+      if (cached) return cached;
+      const offline = await caches.match("/offline");
+      if (offline) return offline;
     }
     return response;
   } catch {
@@ -72,6 +102,17 @@ async function networkFirstApi(request) {
     if (response.ok) {
       const cache = await caches.open(DATA_CACHE);
       cache.put(request, response.clone()).catch(() => undefined);
+      return response;
+    }
+    // Treat gateway/server failures like being offline: serve the last known
+    // snapshot, flagged so the UI can show it may be stale.
+    if (response.status >= 500) {
+      const cached = await caches.match(request);
+      if (cached) {
+        const headers = new Headers(cached.headers);
+        headers.set("X-Sifex-Offline", "true");
+        return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers });
+      }
     }
     return response;
   } catch {

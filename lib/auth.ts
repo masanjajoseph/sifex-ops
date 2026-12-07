@@ -17,6 +17,9 @@ const {
   auth: nextAuthAuth,
 } = NextAuth({
   secret: process.env.AUTH_SECRET,
+  // Self-hosted deployments sit behind a reverse proxy that terminates TLS,
+  // so Auth.js must trust the forwarded host or every auth request 500s.
+  trustHost: true,
   adapter: PrismaAdapter(prisma),
   session: {
     strategy: "jwt",

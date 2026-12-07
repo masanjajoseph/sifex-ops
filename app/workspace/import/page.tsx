@@ -88,7 +88,7 @@ export default function ImportPage() {
   const [data, setData] = useState<ImportItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [viewMode, setViewMode] = useState<'pipeline' | 'list'>('pipeline');
+  const [viewMode, setViewMode] = useState<'pipeline' | 'list'>('list');
   const [selectedStatus, setSelectedStatus] = useState<string | null>(null);
   const [reportEntity, setReportEntity] = useState<{ id: string; type: 'damage' | 'missing' } | null>(null);
   const [reportDescription, setReportDescription] = useState('');
