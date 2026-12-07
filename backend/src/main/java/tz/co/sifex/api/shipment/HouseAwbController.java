@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.transaction.annotation.Transactional;
 import tz.co.sifex.api.security.AuthenticatedUser;
 
 import java.util.*;
@@ -141,6 +142,113 @@ public class HouseAwbController {
         String masterAwbId = asString(existing.get(0).get("master_awb_id"));
         if (masterAwbId != null && (body.containsKey("pieces") || body.containsKey("weight"))) recalcMasterTotals(masterAwbId);
         return getById(id, authentication);
+    }
+
+    @PostMapping("/{id}/ready-for-delivery")
+    public ResponseEntity<?> readyForDelivery(@PathVariable String id, Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser)) {
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
+        }
+        List<Map<String, Object>> existing = jdbc.queryForList("select id from house_awbs where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
+        if (existing.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "House AWB not found"));
+        return ResponseEntity.status(409).body(Map.of("success", false, "error", "Ready-for-delivery is managed by payment confirmation. Confirm the billing record through the Workflow Engine."));
+    }
+
+    @PostMapping("/{id}/transfer")
+    @Transactional
+    public ResponseEntity<?> transfer(@PathVariable String id, @RequestBody Map<String, Object> body, Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser user)) {
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
+        }
+        String destinationStationId = asString(body.get("destinationStationId"));
+        if (destinationStationId == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "destinationStationId is required"));
+
+        List<Map<String, Object>> hawbs = jdbc.queryForList("""
+                select h.id::text as id, h.master_awb_id::text as master_awb_id, h.weight, h.volume_weight, h.pieces, h.cargo_status::text as cargo_status, h.currency,
+                       m.origin_station_id::text as origin_station_id, m.airline_id, m.flight_number, m.departure_time, m.arrival_time, m.sender_name, m.sender_address,
+                       m.payment_mode::text as payment_mode, m.currency as mawb_currency
+                from house_awbs h left join master_awbs m on m.id = h.master_awb_id
+                where h.id=:id::uuid and h.deleted_at is null
+                """, new MapSqlParameterSource("id", UUID.fromString(id)));
+        if (hawbs.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "House AWB not found"));
+        Map<String, Object> hawb = hawbs.get(0);
+        String srcMawbId = asString(hawb.get("master_awb_id"));
+        if (srcMawbId == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "House AWB is not linked to any Master AWB"));
+
+        List<Map<String, Object>> stations = jdbc.queryForList("select id::text as id, code, name from stations where id=:id::uuid", new MapSqlParameterSource("id", UUID.fromString(destinationStationId)));
+        if (stations.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Destination station not found"));
+        Map<String, Object> destStation = stations.get(0);
+        String stationCode = String.valueOf(destStation.get("code"));
+        String stationName = String.valueOf(destStation.get("name")).toUpperCase().replaceAll("\\s+", "_");
+        String newShipmentType = stationCode + "_" + stationName;
+
+        List<Map<String, Object>> rates = jdbc.queryForList("""
+                select rate_per_kg, currency from freight_rates
+                where shipment_type = cast(:st as "ShipmentType") and is_active = true and deleted_at is null
+                order by created_at desc limit 1
+                """, new MapSqlParameterSource("st", newShipmentType));
+        double ratePerKg = rates.isEmpty() ? 0d : asDouble(rates.get(0).get("rate_per_kg"));
+        String rateCurrency = rates.isEmpty() ? asString(hawb.get("currency")) : asString(rates.get(0).get("currency"));
+        if (rateCurrency == null) rateCurrency = asString(hawb.get("mawb_currency"));
+        double newChargeableWeight = Math.max(asDouble(hawb.get("weight")), asDouble(hawb.get("volume_weight")));
+        double newFreight = ratePerKg * newChargeableWeight;
+
+        MapSqlParameterSource findDest = new MapSqlParameterSource()
+                .addValue("destinationStationId", UUID.fromString(destinationStationId))
+                .addValue("originStationId", UUID.fromString(String.valueOf(hawb.get("origin_station_id"))))
+                .addValue("airlineId", hawb.get("airline_id"))
+                .addValue("flightNumber", hawb.get("flight_number"))
+                .addValue("departureTime", hawb.get("departure_time"));
+        List<Map<String, Object>> destMawbs = jdbc.queryForList("""
+                select id::text as id from master_awbs
+                where destination_station_id=:destinationStationId::uuid and origin_station_id=:originStationId::uuid
+                  and airline_id=:airlineId and flight_number=:flightNumber and departure_time=:departureTime
+                  and deleted_at is null and cargo_status::text in ('INITIATED','ACCEPTED','RCS')
+                order by created_at desc limit 1
+                """, findDest);
+
+        String destMawbId;
+        if (destMawbs.isEmpty()) {
+            destMawbId = UUID.randomUUID().toString();
+            String awbNumber = asString(body.get("awbNumber"));
+            if (awbNumber == null) awbNumber = "MAWB-HKG-" + System.currentTimeMillis();
+            jdbc.update("""
+                    insert into master_awbs (id, awb_number, tracking_number, origin_station_id, destination_station_id, airline_id, flight_number, departure_time, arrival_time,
+                      sender_name, sender_address, receiver_name, receiver_address, shipment_type, payment_mode, currency, customs_value, awb_pieces, awb_weight,
+                      cargo_status, workflow_stage, workflow_status, warehouse_status, billing_status, created_by_id, created_at, updated_at)
+                    values (:id::uuid,:awb,:trk,:origin::uuid,:dest::uuid,:airline,:flight,:dep,:arr,
+                      :sName,:sAddr,'Hong Kong Transfer','',cast(:shipmentType as "ShipmentType"),cast(:paymentMode as "PaymentMode"),:currency,0,0,0,
+                      cast('ACCEPTED' as "CargoStatus"),cast('EXPORT' as "WorkflowStage"),'ACCEPTED',cast('RECEIVED' as "WarehouseStatus"),cast('NOT_BILLED' as "BillingStatus"),:createdBy::uuid,now(),now())
+                    """, new MapSqlParameterSource()
+                    .addValue("id", destMawbId).addValue("awb", awbNumber).addValue("trk", "TRK-HKG-" + System.currentTimeMillis())
+                    .addValue("origin", String.valueOf(hawb.get("origin_station_id"))).addValue("dest", destinationStationId)
+                    .addValue("airline", hawb.get("airline_id")).addValue("flight", hawb.get("flight_number"))
+                    .addValue("dep", hawb.get("departure_time")).addValue("arr", hawb.get("arrival_time"))
+                    .addValue("sName", asStringOrEmpty(hawb.get("sender_name"))).addValue("sAddr", asStringOrEmpty(hawb.get("sender_address")))
+                    .addValue("shipmentType", newShipmentType).addValue("paymentMode", asStringOrDefault(hawb.get("payment_mode"), "PP"))
+                    .addValue("currency", asStringOrDefault(rateCurrency, "USD")).addValue("createdBy", user.userId()));
+        } else {
+            destMawbId = String.valueOf(destMawbs.get(0).get("id"));
+        }
+
+        jdbc.update("""
+                update house_awbs set master_awb_id=:mawb::uuid, shipment_type=cast(:shipmentType as "ShipmentType"),
+                  freight_rate=:rate, freight=:freight, chargeable_weight=:cw, currency=:currency, updated_at=now()
+                where id=:id::uuid
+                """, new MapSqlParameterSource().addValue("id", id).addValue("mawb", destMawbId).addValue("shipmentType", newShipmentType)
+                .addValue("rate", ratePerKg).addValue("freight", newFreight).addValue("cw", newChargeableWeight).addValue("currency", asStringOrDefault(rateCurrency, "USD")));
+
+        recalcMasterTotals(srcMawbId);
+        recalcMasterTotals(destMawbId);
+
+        jdbc.update("""
+                insert into tracking_events (id, entity_type, entity_id, event_type, status, title, user_id, created_at)
+                values (:id::uuid, 'HouseAWB', :entityId, 'TRANSFERRED', :status, :title, :userId::uuid, now())
+                """, new MapSqlParameterSource().addValue("id", UUID.randomUUID().toString()).addValue("entityId", id)
+                .addValue("status", asStringOrDefault(hawb.get("cargo_status"), "INITIATED"))
+                .addValue("title", "Transferred to " + stationCode).addValue("userId", user.userId()));
+
+        return ResponseEntity.ok(Map.of("success", true, "data", Map.of("sourceMasterAwbId", srcMawbId, "destinationMasterAwbId", destMawbId)));
     }
 
     private void recalcMasterTotals(String masterAWBId) {
