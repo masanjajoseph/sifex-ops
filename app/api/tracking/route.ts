@@ -6,8 +6,8 @@ export const dynamic = "force-dynamic";
 
 export const GET = withErrorHandler(async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
-  const number = searchParams.get("number");
-  const barcode = searchParams.get("barcode");
+  const number = searchParams.get("number")?.trim();
+  const barcode = searchParams.get("barcode")?.trim();
 
   if (!number && !barcode) {
     return apiError(new Error("Query parameter 'number' or 'barcode' is required"), 400);
@@ -17,9 +17,18 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   let entityId: string | null = null;
   let entity: Record<string, unknown> | null = null;
 
-  if (barcode) {
-    const parcel = await prisma.parcel.findUnique({
-      where: { barcode },
+  // The tracking UI submits one value as `number`. A parcel may be identified
+  // by either its tracking number or its scanned barcode, so resolve both
+  // here instead of making the UI know which kind of shipment was entered.
+  if (barcode || number) {
+    const parcelLookup = barcode || number!;
+    const parcel = await prisma.parcel.findFirst({
+      where: {
+        OR: [
+          { barcode: { equals: parcelLookup, mode: "insensitive" } },
+          { parcelTrackingNumber: { equals: parcelLookup, mode: "insensitive" } },
+        ],
+      },
       include: { houseAWB: { include: { masterAWB: true } } },
     });
     if (parcel) {
@@ -31,7 +40,13 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
 
   if (!entity && number) {
     const masterAWB = await prisma.masterAWB.findFirst({
-      where: { OR: [{ awbNumber: number }, { trackingNumber: number }], deletedAt: null },
+      where: {
+        OR: [
+          { awbNumber: { equals: number, mode: "insensitive" } },
+          { trackingNumber: { equals: number, mode: "insensitive" } },
+        ],
+        deletedAt: null,
+      },
     });
     if (masterAWB) {
       entityType = "MasterAWB";
@@ -42,7 +57,13 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
 
   if (!entity && number) {
     const houseAWB = await prisma.houseAWB.findFirst({
-      where: { OR: [{ houseAWBNumber: number }, { trackingNumber: number }], deletedAt: null },
+      where: {
+        OR: [
+          { houseAWBNumber: { equals: number, mode: "insensitive" } },
+          { trackingNumber: { equals: number, mode: "insensitive" } },
+        ],
+        deletedAt: null,
+      },
     });
     if (houseAWB) {
       entityType = "HouseAWB";
