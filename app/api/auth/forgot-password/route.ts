@@ -23,7 +23,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
 
     await sendEmail({
       to: email,
-      subject: "Reset Your SIFEX Password",
+      subject: "Reset Your Sifex Password",
       html: passwordResetEmailTemplate({ resetUrl }),
     });
   }

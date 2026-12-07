@@ -72,5 +72,5 @@ export async function sendPasswordResetEmail(params: {
     <p style="color:#888;font-size:12px">This link expires in 1 hour. If you did not request this, please ignore this email.</p>
   `);
 
-  return sendEmail({ to, subject: "Reset Your SIFEX Password", html });
+  return sendEmail({ to, subject: "Reset Your Sifex Password", html });
 }

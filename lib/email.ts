@@ -20,10 +20,8 @@ function baseTemplate(content: string, title: string): string {
 <style>
   body{margin:0;padding:0;background:#f4f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
   .container{max-width:600px;margin:0 auto;padding:24px 16px}
-  .header{background:linear-gradient(135deg,#d00020,#a00018);border-radius:12px 12px 0 0;padding:32px 24px;text-align:center}
-  .header h1{margin:0;color:#fff;font-size:22px;letter-spacing:-0.3px}
-  .header p{margin:6px 0 0;color:rgba(255,255,255,0.8);font-size:14px}
-  .body{background:#fff;border-radius:0 0 12px 12px;padding:32px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.08)}
+   .header{background:#fff;border:1px solid #e8e8ec;border-bottom:4px solid #d00020;border-radius:12px 12px 0 0;padding:26px 24px;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,0.05)}
+   .body{background:#fff;border-radius:0 0 12px 12px;padding:32px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.08)}
   .footer{text-align:center;padding:20px 16px;font-size:12px;color:#888}
    .btn{display:inline-block;background:#d00020;color:#fff!important;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:600}
   .code{background:#f4f4f6;border-radius:8px;padding:16px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:#d00020;margin:20px 0}
