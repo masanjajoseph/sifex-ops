@@ -84,6 +84,15 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   const body = await req.json();
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/house-awbs`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const prefixes = await getDocumentPrefixes();
   const houseAWBNumber = body.houseAWBNumber || await nextHawbNumber(prefixes.hawbPrefix);
   const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-HAWB-${houseAWBNumber.split("-").at(-1)}`;

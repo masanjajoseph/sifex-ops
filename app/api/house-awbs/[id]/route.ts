@@ -44,6 +44,16 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
   if (!session?.user) return apiError(new Error("Unauthorized"), 401);
 
   const { id } = await params;
+
+  if (isSpringApiEnabled()) {
+    const body = await req.json();
+    const spring = await springApiFetch(`/api/v2/house-awbs/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const existing = await prisma.houseAWB.findFirst({
     where: { id, deletedAt: null },
   });
