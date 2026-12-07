@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { workflowEngine } from "@/lib/workflow-engine";
 import { getModuleForStatus, findTransitionByStatuses } from "@/lib/workflow-engine/definitions";
 import { WorkflowContext } from "@/lib/workflow-engine/types";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,14 @@ export const GET = withErrorHandler(async (req: NextRequest, { params }: { param
   }
 
   const { id } = await params;
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/master-awbs/${id}`, {
+      method: "GET",
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const [masterAWB, billingRecords] = await Promise.all([
     prisma.masterAWB.findFirst({
       where: { id,  deletedAt: null },
