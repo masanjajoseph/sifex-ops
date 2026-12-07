@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
-import { apiSuccess, apiError, withErrorHandler, NotFoundError } from "@/lib/errors";
+import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 
 const SETTINGS_PERMISSION = "settings.update";
@@ -24,7 +24,22 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const settings = await prisma.systemSettings.findFirst();
 
   if (!settings) {
-    return apiError(new NotFoundError("Organization settings"), 404);
+    // Keep Settings usable before the first administrator save. Creation APIs
+    // use these same values as fallbacks, so the UI and generated documents
+    // never disagree about their initial numbering format.
+    return apiSuccess({
+      companyName: "",
+      companyCode: "",
+      defaultCurrency: "USD",
+      defaultChargeableDivisor: 6000,
+      autoGenerateTracking: true,
+      exchangeRate: 1,
+      taxPercentage: 0,
+      mawbPrefix: "SFX-MAWB",
+      hawbPrefix: "SFX-HAWB",
+      trackingPrefix: "SFXTRK",
+      operationalStations: [],
+    });
   }
 
   return apiSuccess(settings);

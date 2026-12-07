@@ -49,9 +49,9 @@ export default function SettingsPage() {
     companyCode: '',
     defaultCurrency: 'USD',
     defaultChargeableDivisor: '6000',
-    trackingPrefix: '',
-    mawbPrefix: '',
-    hawbPrefix: '',
+    trackingPrefix: 'SFXTRK',
+    mawbPrefix: 'SFX-MAWB',
+    hawbPrefix: 'SFX-HAWB',
     autoGenerateTracking: true,
   });
   const [settingsSaved, setSettingsSaved] = useState(false);
