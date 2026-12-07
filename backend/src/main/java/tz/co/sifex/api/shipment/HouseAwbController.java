@@ -20,6 +20,38 @@ public class HouseAwbController {
         this.jdbc = jdbc;
     }
 
+    @GetMapping("/{id}")
+    public ResponseEntity<?> getById(@PathVariable String id, Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser)) {
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
+        }
+        List<Map<String, Object>> items = jdbc.queryForList("""
+                select h.id::text as id, h.master_awb_id::text as "masterAWBId", h.house_awb_number as "houseAWBNumber", h.tracking_number as "trackingNumber",
+                       h.order_number as "orderNumber", h.shipper_id::text as "shipperId", h.receiver_id::text as "receiverId",
+                       h.description, h.pieces, h.weight, h.volume, h.chargeable_weight as "chargeableWeight", h.volume_weight as "volumeWeight",
+                       h.length, h.width, h.height, h.freight, h.freight_rate as "freightRate", h.insurance, h.currency,
+                       h.customs_value as "customsValue", h.payment_mode::text as "paymentMode", h.shipment_type::text as "shipmentType",
+                       h.cargo_status::text as "cargoStatus", h.workflow_stage::text as "workflowStage", h.workflow_status as "workflowStatus",
+                       h.warehouse_status::text as "warehouseStatus", h.billing_status::text as "billingStatus",
+                       h.hs_code as "hsCode", h.origin_country as "originCountry", h.destination_country as "destinationCountry",
+                       h.created_at as "createdAt", h.updated_at as "updatedAt",
+                       jsonb_build_object('id', s.id::text, 'name', s.name, 'phone', s.phone, 'email', s.email) as "shipper",
+                       jsonb_build_object('id', r.id::text, 'name', r.name, 'phone', r.phone, 'email', r.email) as "receiver",
+                       case when m.id is null then null else jsonb_build_object('id', m.id::text, 'awbNumber', m.awb_number, 'cargoStatus', m.cargo_status::text, 'workflowStatus', m.workflow_status, 'workflowStage', m.workflow_stage::text,
+                           'originStation', jsonb_build_object('code', os.code, 'name', os.name),
+                           'destinationStation', jsonb_build_object('code', ds.code, 'name', ds.name)) end as "masterAWB"
+                from house_awbs h
+                left join customers s on s.id = h.shipper_id
+                left join customers r on r.id = h.receiver_id
+                left join master_awbs m on m.id = h.master_awb_id
+                left join stations os on os.id = m.origin_station_id
+                left join stations ds on ds.id = m.destination_station_id
+                where h.id = :id::uuid and h.deleted_at is null
+                """, new MapSqlParameterSource("id", UUID.fromString(id)));
+        if (items.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "House AWB not found"));
+        return ResponseEntity.ok(Map.of("success", true, "data", items.get(0)));
+    }
+
     @GetMapping
     public ResponseEntity<?> list(
             @RequestParam(defaultValue = "1") int page,
