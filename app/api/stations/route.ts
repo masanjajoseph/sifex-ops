@@ -14,13 +14,22 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const type = searchParams.get("type") || undefined;
   const branchId = searchParams.get("branchId") || undefined;
+  const includeAll = searchParams.get("scope") === "all";
 
   const where: Record<string, unknown> = {
     
     deletedAt: null,
+    isActive: true,
   };
   if (type) where.type = type;
   if (branchId) where.branchId = branchId;
+
+  if (!includeAll) {
+    const settings = await prisma.systemSettings.findFirst({ select: { operationalStations: true } });
+    if (settings?.operationalStations.length) {
+      where.id = { in: settings.operationalStations };
+    }
+  }
 
   const stations = await prisma.station.findMany({
     where: where as any,

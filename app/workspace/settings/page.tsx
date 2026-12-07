@@ -55,7 +55,8 @@ export default function SettingsPage() {
     operationalStations: [] as string[],
     autoGenerateTracking: true,
   });
-  const [settingsSaved, setSettingsSaved] = useState(false);
+  const [savedSection, setSavedSection] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [stationsSaving, setStationsSaving] = useState(false);
   const [numberingSaving, setNumberingSaving] = useState(false);
@@ -102,7 +103,7 @@ export default function SettingsPage() {
 
   const loadStations = useCallback(async () => {
     try {
-      const res = await fetch('/api/stations');
+      const res = await fetch('/api/stations?scope=all');
       if (res.ok) {
         const json = await res.json();
         setStations(json.data || []);
@@ -150,47 +151,49 @@ export default function SettingsPage() {
 
   useEffect(() => { loadSettings(); loadStations(); loadFreightRates(); loadExchangeRates(); loadAWBTypes(); loadCurrencies(); }, [loadSettings, loadStations, loadFreightRates, loadExchangeRates, loadAWBTypes, loadCurrencies]);
 
-  const persistSettings = async (): Promise<boolean> => {
-    setSettingsSaved(false);
+  const persistSettings = async (section: string, changes: Record<string, unknown>): Promise<boolean> => {
+    setSavedSection(null);
+    setSaveError(null);
     try {
       const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings),
+        body: JSON.stringify(changes),
       });
       if (res.ok) {
-        setSettingsSaved(true);
-        setTimeout(() => setSettingsSaved(false), 3000);
+        setSavedSection(section);
+        setTimeout(() => setSavedSection(null), 3000);
         return true;
       } else {
         const err = await res.json();
         console.error('Settings save error:', err);
+        setSaveError(section);
       }
-    } catch {}
+    } catch { setSaveError(section); }
     return false;
   };
 
   const handleSaveSettings = async () => {
     setSettingsSaving(true);
-    await persistSettings();
+    await persistSettings('company', { companyName: settings.companyName, companyCode: settings.companyCode });
     setSettingsSaving(false);
   };
 
   const handleSaveStations = async () => {
     setStationsSaving(true);
-    await persistSettings();
+    await persistSettings('stations', { operationalStations: settings.operationalStations.length ? settings.operationalStations : stations.map((station) => station.id) });
     setStationsSaving(false);
   };
 
   const handleSaveNumbering = async () => {
     setNumberingSaving(true);
-    await persistSettings();
+    await persistSettings('numbering', { mawbPrefix: settings.mawbPrefix, hawbPrefix: settings.hawbPrefix, trackingPrefix: settings.trackingPrefix });
     setNumberingSaving(false);
   };
 
   const handleSaveDefaults = async () => {
     setDefaultsSaving(true);
-    await persistSettings();
+    await persistSettings('defaults', { defaultCurrency: settings.defaultCurrency, defaultChargeableDivisor: Number(settings.defaultChargeableDivisor), autoGenerateTracking: settings.autoGenerateTracking });
     setDefaultsSaving(false);
   };
 
@@ -305,7 +308,8 @@ export default function SettingsPage() {
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Company Information</h3>
             {canUpdate ? (
               <div className="flex items-center gap-2">
-                {settingsSaved && <span className="flex items-center gap-1 text-xs text-green-600"><CheckCircle2 className="h-3 w-3" /> Saved</span>}
+                {savedSection === 'company' && <span className="flex items-center gap-1 text-xs text-green-600"><CheckCircle2 className="h-3 w-3" /> Saved</span>}
+                {saveError === 'company' && <span className="text-xs text-red-600">Save failed</span>}
                 <Button size="sm" onClick={handleSaveSettings} disabled={settingsSaving}>
                   <Save className="mr-1 h-3 w-3" />
                   {settingsSaving ? 'Saving...' : 'Save'}
@@ -332,7 +336,7 @@ export default function SettingsPage() {
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Operational Defaults</h3>
             {canUpdate ? (
-              <Button size="sm" onClick={handleSaveDefaults} disabled={defaultsSaving}><Save className="mr-1 h-3 w-3" />{defaultsSaving ? 'Saving...' : 'Save'}</Button>
+              <div className="flex items-center gap-2">{savedSection === 'defaults' && <span className="text-xs text-green-600">Saved</span>}{saveError === 'defaults' && <span className="text-xs text-red-600">Save failed</span>}<Button size="sm" onClick={handleSaveDefaults} disabled={defaultsSaving}><Save className="mr-1 h-3 w-3" />{defaultsSaving ? 'Saving...' : 'Save'}</Button></div>
             ) : (
               <span className="flex items-center gap-1 text-xs text-gray-400"><Lock className="h-3 w-3" /> Read only</span>
             )}
@@ -379,7 +383,7 @@ export default function SettingsPage() {
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Active Stations</h3>
-            {canUpdate && <Button size="sm" onClick={handleSaveStations} disabled={stationsSaving}><Save className="mr-1 h-3 w-3" />{stationsSaving ? 'Saving...' : 'Save'}</Button>}
+            {canUpdate && <div className="flex items-center gap-2">{savedSection === 'stations' && <span className="text-xs text-green-600">Saved</span>}{saveError === 'stations' && <span className="text-xs text-red-600">Save failed</span>}<Button size="sm" onClick={handleSaveStations} disabled={stationsSaving}><Save className="mr-1 h-3 w-3" />{stationsSaving ? 'Saving...' : 'Save'}</Button></div>}
           </div>
           <div className="flex flex-wrap gap-2">
             {stations.length === 0 ? (
@@ -402,7 +406,7 @@ export default function SettingsPage() {
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Document Numbering</h3>
-            {canUpdate && <Button size="sm" onClick={handleSaveNumbering} disabled={numberingSaving}><Save className="mr-1 h-3 w-3" />{numberingSaving ? 'Saving...' : 'Save'}</Button>}
+            {canUpdate && <div className="flex items-center gap-2">{savedSection === 'numbering' && <span className="text-xs text-green-600">Saved</span>}{saveError === 'numbering' && <span className="text-xs text-red-600">Save failed</span>}<Button size="sm" onClick={handleSaveNumbering} disabled={numberingSaving}><Save className="mr-1 h-3 w-3" />{numberingSaving ? 'Saving...' : 'Save'}</Button></div>}
           </div>
           <div className="space-y-4">
             <div className="space-y-1.5">

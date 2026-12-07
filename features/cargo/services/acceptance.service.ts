@@ -85,6 +85,13 @@ export class AcceptanceService {
 
     const settings = await prisma.systemSettings.findFirst();
 
+    if (settings?.operationalStations.length && (
+      !settings.operationalStations.includes(params.originStationId) ||
+      !settings.operationalStations.includes(params.destinationStationId)
+    )) {
+      throw new AppError("Origin and destination must be selected Active Stations", 400, "INACTIVE_STATION");
+    }
+
     const prefix = settings?.trackingPrefix ?? "SFX";
 
     const freight = await freightCalculationService.autoCalculate({

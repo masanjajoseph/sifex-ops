@@ -111,11 +111,17 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
   const depTime = body.departureTime ? new Date(body.departureTime) : new Date();
   const arrTime = body.arrivalTime ? new Date(body.arrivalTime) : new Date(depTime.getTime() + 6 * 60 * 60 * 1000);
-  const [station, prefixes] = await Promise.all([
-    prisma.station.findUnique({ where: { id: body.originStationId }, select: { code: true } }),
+  const [station, destinationStation, prefixes, systemSettings] = await Promise.all([
+    prisma.station.findUnique({ where: { id: body.originStationId }, select: { code: true, isActive: true } }),
+    prisma.station.findUnique({ where: { id: body.destinationStationId }, select: { isActive: true } }),
     getDocumentPrefixes(),
+    prisma.systemSettings.findFirst({ select: { operationalStations: true } }),
   ]);
-  if (!station) return apiError(new Error("Origin station not found"), 404);
+  if (!station?.isActive || !destinationStation?.isActive) return apiError(new Error("Origin or destination station is not active"), 400);
+  const operationalStations = systemSettings?.operationalStations || [];
+  if (operationalStations.length && (!operationalStations.includes(body.originStationId) || !operationalStations.includes(body.destinationStationId))) {
+    return apiError(new Error("Origin and destination must be selected Active Stations"), 400);
+  }
   const awbNumber = body.awbNumber || await nextMawbNumber(prefixes.mawbPrefix, station.code);
   const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-MAWB-${station.code}-${awbNumber.split("-").at(-1)}`;
 
