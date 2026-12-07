@@ -52,6 +52,7 @@ export default function SettingsPage() {
     trackingPrefix: 'SFXTRK',
     mawbPrefix: 'SFX-MAWB',
     hawbPrefix: 'SFX-HAWB',
+    operationalStations: [] as string[],
     autoGenerateTracking: true,
   });
   const [settingsSaved, setSettingsSaved] = useState(false);
@@ -84,6 +85,7 @@ export default function SettingsPage() {
             trackingPrefix: s.trackingPrefix || '',
             mawbPrefix: s.mawbPrefix || 'SFX-MAWB',
             hawbPrefix: s.hawbPrefix || 'SFX-HAWB',
+            operationalStations: s.operationalStations || [],
             autoGenerateTracking: s.autoGenerateTracking ?? true,
           });
         }
@@ -159,6 +161,18 @@ export default function SettingsPage() {
       }
     } catch {}
     setSettingsSaving(false);
+  };
+
+  const handleStationToggle = (stationId: string, checked: boolean) => {
+    const selected = settings.operationalStations.length > 0
+      ? settings.operationalStations
+      : stations.map((station) => station.id);
+    setSettings({
+      ...settings,
+      operationalStations: checked
+        ? [...new Set([...selected, stationId])]
+        : selected.filter((id) => id !== stationId),
+    });
   };
 
   const handleSaveExchangeRates = async () => {
@@ -258,14 +272,6 @@ export default function SettingsPage() {
           </div>
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">MAWB Prefix</Label>
-              <Input value={settings.mawbPrefix} onChange={(e) => setSettings({ ...settings, mawbPrefix: e.target.value })} disabled={!canUpdate} />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">HAWB Prefix</Label>
-              <Input value={settings.hawbPrefix} onChange={(e) => setSettings({ ...settings, hawbPrefix: e.target.value })} disabled={!canUpdate} />
-            </div>
-            <div className="space-y-1.5">
               <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Company Name</Label>
               <Input value={settings.companyName} onChange={(e) => setSettings({ ...settings, companyName: e.target.value })} disabled={!canUpdate} />
             </div>
@@ -329,7 +335,10 @@ export default function SettingsPage() {
 
         {/* Stations */}
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
-          <h3 className="mb-4 text-sm font-semibold text-gray-900 dark:text-white">Active Stations</h3>
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Active Stations</h3>
+            {canUpdate && <Button size="sm" onClick={handleSaveSettings} disabled={settingsSaving}><Save className="mr-1 h-3 w-3" />{settingsSaving ? 'Saving...' : 'Save'}</Button>}
+          </div>
           <div className="flex flex-wrap gap-2">
             {stations.length === 0 ? (
               <p className="text-sm text-gray-400">No stations configured</p>
@@ -339,7 +348,7 @@ export default function SettingsPage() {
                   key={s.id}
                   className="flex cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
                 >
-                  <input type="checkbox" defaultChecked className="h-4 w-4 rounded border-gray-300 text-blue-600" />
+                  <input type="checkbox" checked={settings.operationalStations.length === 0 || settings.operationalStations.includes(s.id)} disabled={!canUpdate} onChange={(e) => handleStationToggle(s.id, e.target.checked)} className="h-4 w-4 rounded border-gray-300 text-blue-600 disabled:cursor-not-allowed" />
                   <span className="text-gray-700 dark:text-gray-300">{s.code} - {s.name}</span>
                 </label>
               ))
@@ -349,19 +358,22 @@ export default function SettingsPage() {
 
         {/* Document Numbering */}
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
-          <h3 className="mb-4 text-sm font-semibold text-gray-900 dark:text-white">Document Numbering</h3>
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Document Numbering</h3>
+            {canUpdate && <Button size="sm" onClick={handleSaveSettings} disabled={settingsSaving}><Save className="mr-1 h-3 w-3" />{settingsSaving ? 'Saving...' : 'Save'}</Button>}
+          </div>
           <div className="space-y-4">
             <div className="space-y-1.5">
               <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">MAWB Prefix</Label>
-              <Input defaultValue="SFX-MAWB" />
+              <Input value={settings.mawbPrefix} onChange={(e) => setSettings({ ...settings, mawbPrefix: e.target.value })} disabled={!canUpdate} />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">HAWB Prefix</Label>
-              <Input defaultValue="SFX-HAWB" />
+              <Input value={settings.hawbPrefix} onChange={(e) => setSettings({ ...settings, hawbPrefix: e.target.value })} disabled={!canUpdate} />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Tracking Prefix</Label>
-              <Input defaultValue="SFXTRK" />
+              <Input value={settings.trackingPrefix} onChange={(e) => setSettings({ ...settings, trackingPrefix: e.target.value })} disabled={!canUpdate} />
             </div>
           </div>
         </div>
