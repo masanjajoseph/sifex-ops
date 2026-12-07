@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSession } from 'next-auth/react';
 import {
-  Settings, Save, RefreshCw, Plus, Pencil, Trash2, DollarSign, Plane, X, CheckCircle2, AlertCircle, Lock,
+  Settings, Save, RefreshCw, Plus, Pencil, Trash2, DollarSign, Plane, X, CheckCircle2, AlertCircle, Lock, Loader2,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/button';
@@ -59,18 +59,23 @@ export default function SettingsPage() {
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [stationsSaving, setStationsSaving] = useState(false);
   const [numberingSaving, setNumberingSaving] = useState(false);
+  const [defaultsSaving, setDefaultsSaving] = useState(false);
 
   const [exCurrency, setExCurrency] = useState('TZS');
   const [exRate, setExRate] = useState(0);
   const [exExchangeRate, setExExchangeRate] = useState(0);
   const [exSource, setExSource] = useState('manual');
   const [exSaved, setExSaved] = useState(false);
+  const [exchangeSaving, setExchangeSaving] = useState(false);
+  const [exchangeRefreshing, setExchangeRefreshing] = useState(false);
 
   const [freightRates, setFreightRates] = useState<FreightRate[]>([]);
   const [showFrForm, setShowFrForm] = useState(false);
   const [editingFr, setEditingFr] = useState<string | undefined>(undefined);
   const [frForm, setFrForm] = useState<FreightRate>(emptyFreightRate());
   const [frSaving, setFrSaving] = useState(false);
+  const [freightRefreshing, setFreightRefreshing] = useState(false);
+  const [deletingFreightRateId, setDeletingFreightRateId] = useState<string | null>(null);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -183,6 +188,12 @@ export default function SettingsPage() {
     setNumberingSaving(false);
   };
 
+  const handleSaveDefaults = async () => {
+    setDefaultsSaving(true);
+    await persistSettings();
+    setDefaultsSaving(false);
+  };
+
   const handleStationToggle = (stationId: string, checked: boolean) => {
     const selected = settings.operationalStations.length > 0
       ? settings.operationalStations
@@ -197,6 +208,7 @@ export default function SettingsPage() {
 
   const handleSaveExchangeRates = async () => {
     setExSaved(false);
+    setExchangeSaving(true);
     try {
       const res = await fetch('/api/exchange-rates', {
         method: 'POST',
@@ -211,7 +223,19 @@ export default function SettingsPage() {
         setExSaved(true);
         setTimeout(() => setExSaved(false), 3000);
       }
-    } catch {}
+    } catch {} finally { setExchangeSaving(false); }
+  };
+
+  const handleRefreshExchangeRates = async () => {
+    setExchangeRefreshing(true);
+    await loadExchangeRates();
+    setExchangeRefreshing(false);
+  };
+
+  const handleRefreshFreightRates = async () => {
+    setFreightRefreshing(true);
+    await loadFreightRates();
+    setFreightRefreshing(false);
   };
 
   const handleFrSave = async () => {
@@ -259,10 +283,11 @@ export default function SettingsPage() {
 
   const handleFrDelete = async (id: string | undefined) => {
     if (!id) return;
+    setDeletingFreightRateId(id);
     try {
       await fetch(`/api/freight-rates/${id}`, { method: 'DELETE' });
       loadFreightRates();
-    } catch {}
+    } catch {} finally { setDeletingFreightRateId(null); }
   };
 
   return (
@@ -306,7 +331,9 @@ export default function SettingsPage() {
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Operational Defaults</h3>
-            {!canUpdate && (
+            {canUpdate ? (
+              <Button size="sm" onClick={handleSaveDefaults} disabled={defaultsSaving}><Save className="mr-1 h-3 w-3" />{defaultsSaving ? 'Saving...' : 'Save'}</Button>
+            ) : (
               <span className="flex items-center gap-1 text-xs text-gray-400"><Lock className="h-3 w-3" /> Read only</span>
             )}
           </div>
@@ -403,8 +430,8 @@ export default function SettingsPage() {
           </h3>
           <div className="flex items-center gap-2">
             {exSaved && <span className="flex items-center gap-1 text-xs text-green-600"><CheckCircle2 className="h-3 w-3" /> Saved</span>}
-            <Button variant="outline" size="sm" onClick={loadExchangeRates}><RefreshCw className="mr-1 h-3 w-3" /> Refresh</Button>
-            <Button size="sm" onClick={handleSaveExchangeRates}><Save className="mr-1 h-3 w-3" /> Save</Button>
+            <Button variant="outline" size="sm" onClick={handleRefreshExchangeRates} disabled={exchangeRefreshing}><RefreshCw className="mr-1 h-3 w-3" /> {exchangeRefreshing ? 'Refreshing...' : 'Refresh'}</Button>
+            <Button size="sm" onClick={handleSaveExchangeRates} disabled={exchangeSaving}><Save className="mr-1 h-3 w-3" /> {exchangeSaving ? 'Saving...' : 'Save'}</Button>
           </div>
         </div>
         <div className="grid max-w-lg gap-3 sm:grid-cols-3">
@@ -434,8 +461,8 @@ export default function SettingsPage() {
             Freight Rates
           </h3>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={loadFreightRates}>
-              <RefreshCw className="mr-1 h-3 w-3" /> Refresh
+            <Button variant="outline" size="sm" onClick={handleRefreshFreightRates} disabled={freightRefreshing}>
+              <RefreshCw className="mr-1 h-3 w-3" /> {freightRefreshing ? 'Refreshing...' : 'Refresh'}
             </Button>
             <Button size="sm" onClick={() => { setFrForm(emptyFreightRate()); setEditingFr(undefined); setShowFrForm(true); }}>
               <Plus className="mr-1 h-3 w-3" /> Add Rate
@@ -512,8 +539,8 @@ export default function SettingsPage() {
                         <button onClick={() => handleFrEdit(rate)} className="rounded p-1 text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/30">
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
-                        <button onClick={() => handleFrDelete(rate.id)} className="rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30">
-                          <Trash2 className="h-3.5 w-3.5" />
+                        <button onClick={() => handleFrDelete(rate.id)} disabled={deletingFreightRateId === rate.id} className="rounded p-1 text-red-500 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-red-950/30">
+                          {deletingFreightRateId === rate.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
                         </button>
                       </div>
                     </td>
