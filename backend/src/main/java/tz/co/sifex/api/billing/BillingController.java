@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import tz.co.sifex.api.security.AuthenticatedUser;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import java.util.*;
 
 @RestController
@@ -14,6 +15,7 @@ import java.util.*;
 @ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class BillingController {
     private final NamedParameterJdbcTemplate jdbc;
+    private final BCryptPasswordEncoder bcrypt = new BCryptPasswordEncoder();
     public BillingController(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     @GetMapping
@@ -96,4 +98,44 @@ public class BillingController {
         out.put("exchangeRateDate", exchangeRateDate);
         return ResponseEntity.ok(Map.of("success", true, "data", out));
     }
+
+    @PostMapping("/{id}/sign")
+    public ResponseEntity<?> sign(@PathVariable String id, @RequestBody Map<String, Object> body, Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser user)) {
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
+        }
+        String pin = body.get("pin") == null ? null : String.valueOf(body.get("pin"));
+        if (pin == null || pin.isBlank()) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "PIN is required"));
+
+        List<Map<String, Object>> users = jdbc.queryForList("""
+                select u.id::text as id, u.signature_pin, u.signature_image, u.first_name, u.last_name, p.name as position_name
+                from users u left join positions p on p.id = u.position_id
+                where u.id = :id::uuid
+                """, new MapSqlParameterSource("id", UUID.fromString(user.userId())));
+        if (users.isEmpty() || users.get(0).get("signature_pin") == null) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "No signature PIN configured"));
+        }
+        Map<String, Object> u = users.get(0);
+        if (!bcrypt.matches(pin, String.valueOf(u.get("signature_pin")))) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "error", "Invalid PIN"));
+        }
+
+        List<Map<String, Object>> bills = jdbc.queryForList("select id::text as id, signed_by_id::text as signed_by_id from billing_records where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
+        if (bills.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Billing record not found"));
+        if (bills.get(0).get("signed_by_id") != null) return ResponseEntity.status(409).body(Map.of("success", false, "error", "Already signed"));
+
+        jdbc.update("update billing_records set signed_by_id=:uid::uuid, signed_at=now(), updated_at=now() where id=:id::uuid", new MapSqlParameterSource().addValue("uid", user.userId()).addValue("id", id));
+
+        Map<String, Object> signer = new LinkedHashMap<>();
+        signer.put("name", (String.valueOf(u.get("first_name")) + " " + String.valueOf(u.get("last_name"))).trim());
+        signer.put("title", u.get("position_name") == null ? "" : String.valueOf(u.get("position_name")));
+        signer.put("signatureImage", u.get("signature_image"));
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("signedById", user.userId());
+        data.put("signedAt", new Date().toString());
+        data.put("signer", signer);
+        return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
 }
+
