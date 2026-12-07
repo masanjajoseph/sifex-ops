@@ -45,7 +45,7 @@ export const PUT = withErrorHandler(async (req: NextRequest) => {
   const allowedFields = [
     "defaultCurrency", "exchangeRate", "taxPercentage",
     "defaultChargeableDivisor", "autoGenerateTracking",
-    "trackingPrefix", "companyName", "companyCode",
+    "trackingPrefix", "mawbPrefix", "hawbPrefix", "companyName", "companyCode",
     "operationalStations",
   ];
 
@@ -65,6 +65,8 @@ export const PUT = withErrorHandler(async (req: NextRequest) => {
         exchangeRate: body.exchangeRate || 1.0,
         taxPercentage: body.taxPercentage || 0,
         trackingPrefix: body.trackingPrefix || "SFX",
+        mawbPrefix: body.mawbPrefix || "SFX-MAWB",
+        hawbPrefix: body.hawbPrefix || "SFX-HAWB",
         operationalStations: body.operationalStations || [],
         ...data,
       } as any,

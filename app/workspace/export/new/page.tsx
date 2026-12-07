@@ -242,7 +242,6 @@ export default function NewExportPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          awbNumber: `MAWB-${Date.now()}`,
           originStationId: originStation,
           destinationStationId: destinationStation,
           airlineId,
@@ -312,7 +311,6 @@ export default function NewExportPage() {
       const hawbRes = await fetch('/api/house-awbs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          houseAWBNumber: `HAWB-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           shipperId, receiverId,
           description: hawb.description,
           pieces: hawb.parcels.reduce((s, p) => s + p.quantity, 0),

@@ -522,6 +522,8 @@ model SystemSettings {
   defaultChargeableDivisor Int      @default(6000) @map("default_chargeable_divisor")
   autoGenerateTracking     Boolean  @default(true) @map("auto_generate_tracking")
   trackingPrefix           String   @default("SFX") @map("tracking_prefix")
+  mawbPrefix               String   @default("SFX-MAWB") @map("mawb_prefix")
+  hawbPrefix               String   @default("SFX-HAWB") @map("hawb_prefix")
   companyName              String   @map("company_name")
   companyCode              String   @map("company_code")
   operationalStations      String[] @map("operational_stations")

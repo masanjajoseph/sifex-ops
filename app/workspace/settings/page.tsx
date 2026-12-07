@@ -50,6 +50,8 @@ export default function SettingsPage() {
     defaultCurrency: 'USD',
     defaultChargeableDivisor: '6000',
     trackingPrefix: '',
+    mawbPrefix: '',
+    hawbPrefix: '',
     autoGenerateTracking: true,
   });
   const [settingsSaved, setSettingsSaved] = useState(false);
@@ -80,6 +82,8 @@ export default function SettingsPage() {
             defaultCurrency: s.defaultCurrency || 'USD',
             defaultChargeableDivisor: String(s.defaultChargeableDivisor || '6000'),
             trackingPrefix: s.trackingPrefix || '',
+            mawbPrefix: s.mawbPrefix || 'SFX-MAWB',
+            hawbPrefix: s.hawbPrefix || 'SFX-HAWB',
             autoGenerateTracking: s.autoGenerateTracking ?? true,
           });
         }
@@ -253,6 +257,14 @@ export default function SettingsPage() {
             )}
           </div>
           <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">MAWB Prefix</Label>
+              <Input value={settings.mawbPrefix} onChange={(e) => setSettings({ ...settings, mawbPrefix: e.target.value })} disabled={!canUpdate} />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">HAWB Prefix</Label>
+              <Input value={settings.hawbPrefix} onChange={(e) => setSettings({ ...settings, hawbPrefix: e.target.value })} disabled={!canUpdate} />
+            </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Company Name</Label>
               <Input value={settings.companyName} onChange={(e) => setSettings({ ...settings, companyName: e.target.value })} disabled={!canUpdate} />

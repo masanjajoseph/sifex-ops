@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { ShipmentType, PaymentMode, CargoStatus, WorkflowStage } from "@/types/cargo-domain";
+import { getDocumentPrefixes, nextMawbNumber } from "@/lib/document-numbering";
 
 export const dynamic = "force-dynamic";
 
@@ -108,19 +109,22 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   if (!body.originStationId || !body.destinationStationId) {
     return apiError(new Error("originStationId and destinationStationId are required"), 400);
   }
-  if (!body.awbNumber) {
-    return apiError(new Error("awbNumber is required"), 400);
-  }
-
   const depTime = body.departureTime ? new Date(body.departureTime) : new Date();
   const arrTime = body.arrivalTime ? new Date(body.arrivalTime) : new Date(depTime.getTime() + 6 * 60 * 60 * 1000);
+  const [station, prefixes] = await Promise.all([
+    prisma.station.findUnique({ where: { id: body.originStationId }, select: { code: true } }),
+    getDocumentPrefixes(),
+  ]);
+  if (!station) return apiError(new Error("Origin station not found"), 404);
+  const awbNumber = body.awbNumber || await nextMawbNumber(prefixes.mawbPrefix, station.code);
+  const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-MAWB-${station.code}-${awbNumber.split("-").at(-1)}`;
 
   const [masterAWB] = await Promise.all([
     prisma.masterAWB.create({
       data: {
         createdById: session.user.id,
-        awbNumber: body.awbNumber,
-        trackingNumber: body.trackingNumber || body.awbNumber,
+        awbNumber,
+        trackingNumber,
         shipmentType: body.shipmentType || ShipmentType.CAN_GUANGZHOU,
         paymentMode: body.paymentMode || PaymentMode.PP,
         currency: body.currency || "USD",

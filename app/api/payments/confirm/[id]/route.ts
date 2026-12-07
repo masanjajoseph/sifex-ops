@@ -34,6 +34,16 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
   }
 
   const paidAmount = record.totalAmount;
+  const [latestRate, settings] = await Promise.all([
+    prisma.exchangeRateSnapshot.findFirst({ orderBy: { validAt: "desc" }, select: { rates: true } }),
+    prisma.systemSettings.findFirst({ select: { exchangeRate: true } }),
+  ]);
+  const snapshotRate = latestRate?.rates && typeof latestRate.rates === "object"
+    ? Number((latestRate.rates as Record<string, unknown>).exchangeRate)
+    : NaN;
+  const exchangeRate = Number.isFinite(snapshotRate) && snapshotRate > 0
+    ? snapshotRate
+    : settings?.exchangeRate || 1;
 
   await prisma.payment.create({
     data: {
@@ -42,7 +52,7 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
       currency: record.currency,
       paymentMethod,
       reference: reference || `${paymentMethod}-${Date.now()}`,
-      exchangeRate: 1.0,
+      exchangeRate,
       processedById: session.user.id,
       paymentDate: new Date(),
     },

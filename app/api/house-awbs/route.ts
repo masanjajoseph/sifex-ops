@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { ShipmentType, PaymentMode, CargoStatus, WorkflowStage } from "@/types/cargo-domain";
+import { getDocumentPrefixes, nextHawbNumber } from "@/lib/document-numbering";
 
 export const dynamic = "force-dynamic";
 
@@ -73,13 +74,16 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   const body = await req.json();
+  const prefixes = await getDocumentPrefixes();
+  const houseAWBNumber = body.houseAWBNumber || await nextHawbNumber(prefixes.hawbPrefix);
+  const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-HAWB-${houseAWBNumber.split("-").at(-1)}`;
 
   const houseAWB = await prisma.houseAWB.create({
     data: {
       createdById: session.user.id,
       masterAWBId: body.masterAWBId || null,
-      houseAWBNumber: body.houseAWBNumber,
-      trackingNumber: body.trackingNumber || body.houseAWBNumber,
+      houseAWBNumber,
+      trackingNumber,
       shipmentType: body.shipmentType || ShipmentType.CAN_GUANGZHOU,
       paymentMode: body.paymentMode || PaymentMode.PP,
       currency: body.currency || "USD",
