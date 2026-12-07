@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { billingService } from "@/features/cargo/billing/billing.service";
 import { syncWorkflowStage } from "@/features/cargo/workflows/workflow-stage.workflow";
 import { createAuditLog } from "@/services/audit";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,14 @@ export const GET = withErrorHandler(async (req: NextRequest, { params }: { param
   }
 
   const { id } = await params;
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing/${id}`, {
+      method: "GET",
+      user: { id: session.user.id!, email: session.user.email, permissions: (session.user as any).permissions || [], roles: (session.user as any).roles || [], departmentId: (session.user as any).departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const record = await prisma.billingRecord.findUnique({
     where: { id, deletedAt: null },
     include: {
