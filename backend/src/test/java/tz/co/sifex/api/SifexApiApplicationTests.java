@@ -4,7 +4,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest(properties = {
-	"spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration"
+	// Keep the smoke test independent of a live database: the datasource and
+	// JPA auto-configuration are excluded together so that the shared
+	// EntityManager factory is never requested.
+	"spring.autoconfigure.exclude="
+		+ "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
+		+ "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
+		+ "org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration,"
+		+ "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration",
+	"spring.jpa.open-in-view=false"
 })
 class SifexApiApplicationTests {
 
