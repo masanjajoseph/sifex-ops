@@ -279,11 +279,6 @@ export default function SettingsPage() {
               <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Company Code</Label>
               <Input value={settings.companyCode} onChange={(e) => setSettings({ ...settings, companyCode: e.target.value })} disabled={!canUpdate} />
             </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Tracking Prefix</Label>
-              <Input value={settings.trackingPrefix} onChange={(e) => setSettings({ ...settings, trackingPrefix: e.target.value })} disabled={!canUpdate} />
-              <p className="text-xs text-gray-400">Used for auto-generated tracking numbers (e.g., SFX-MAWB-DAR-20260526-0001)</p>
-            </div>
           </div>
         </div>
 
