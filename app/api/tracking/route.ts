@@ -16,6 +16,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   let entityType: string | null = null;
   let entityId: string | null = null;
   let entity: Record<string, unknown> | null = null;
+  const timelineEntities: Array<{ entityType: string; entityId: string }> = [];
 
   // The tracking UI submits one value as `number`. A parcel may be identified
   // by either its tracking number or its scanned barcode, so resolve both
@@ -35,6 +36,13 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
       entityType = "Parcel";
       entityId = parcel.id;
       entity = parcel as unknown as Record<string, unknown>;
+      timelineEntities.push(
+        { entityType: "Parcel", entityId: parcel.id },
+        // Parcel scans may be recorded against the parent HAWB. Include that
+        // timeline so a customer never receives an empty history merely
+        // because they entered a parcel number or barcode.
+        { entityType: "HouseAWB", entityId: parcel.houseAWBId },
+      );
     }
   }
 
@@ -52,6 +60,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
       entityType = "MasterAWB";
       entityId = masterAWB.id;
       entity = masterAWB as unknown as Record<string, unknown>;
+      timelineEntities.push({ entityType, entityId });
     }
   }
 
@@ -69,6 +78,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
       entityType = "HouseAWB";
       entityId = houseAWB.id;
       entity = houseAWB as unknown as Record<string, unknown>;
+      timelineEntities.push({ entityType, entityId });
     }
   }
 
@@ -77,7 +87,13 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   }
 
   const timeline = await prisma.trackingEvent.findMany({
-    where: { entityType: entityType!, entityId: entityId!, visibleToCustomer: true },
+    where: {
+      OR: timelineEntities.map((item) => ({
+        entityType: item.entityType,
+        entityId: item.entityId,
+        visibleToCustomer: true,
+      })),
+    },
     orderBy: { createdAt: "desc" },
   });
 
