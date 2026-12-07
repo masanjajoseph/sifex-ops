@@ -1,7 +1,12 @@
 import { Resend } from 'resend';
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY;
-const FROM = process.env.EMAIL_FROM || 'SIFEX <noreply@sifex.co.tz>';
+const FROM = process.env.EMAIL_FROM || 'Sifex <noreply@sifex.co.tz>';
+
+function getLogoUrl(): string {
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.AUTH_URL || 'https://ops.sifex.co.tz';
+  return `${appUrl.replace(/\/$/, '')}/logo.png`;
+}
 
 function getClient(): Resend | null {
   if (!RESEND_API_KEY) return null;
@@ -27,10 +32,10 @@ function baseTemplate(content: string, title: string): string {
 </head>
 <body>
   <div class="container">
-    <div class="header"><h1>SIFEX</h1><p>Air Cargo</p></div>
+    <div class="header"><img src="${getLogoUrl()}" alt="Sifex Air Cargo" width="160" style="display:block;width:160px;height:auto;margin:0 auto"></div>
     <div class="body">${content}</div>
     <div class="footer">
-      <p>SIFEX Air Cargo &bull; This is an automated message, please do not reply.</p>
+      <p>Sifex Air Cargo &bull; This is an automated message, please do not reply.</p>
     </div>
   </div>
 </body>
@@ -72,7 +77,7 @@ export function passwordResetEmailTemplate(params: {
   return baseTemplate(`
     <h2 style="margin:0 0 8px;font-size:18px;color:#111">Reset Your Password</h2>
     <p style="margin:0 0 4px;color:#555;font-size:14px">
-      We received a request to reset the password for your SIFEX account.
+       We received a request to reset the password for your Sifex account.
     </p>
     <p style="margin:12px 0 0;color:#555;font-size:14px">
       Click the button below to choose a new password. This link expires in 1 hour.
