@@ -60,6 +60,88 @@ public class MasterAwbController {
         return ResponseEntity.ok(Map.of("success", true, "data", items.get(0)));
     }
 
+    @PostMapping
+    public ResponseEntity<?> create(@RequestBody Map<String, Object> body, Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser user)) {
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
+        }
+        String originStationId = asString(body.get("originStationId"));
+        String destinationStationId = asString(body.get("destinationStationId"));
+        if (originStationId == null || destinationStationId == null) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "originStationId and destinationStationId are required"));
+        }
+        Map<String, Object> origin = jdbc.queryForMap("select code, is_active from stations where id = :id::uuid", new MapSqlParameterSource("id", UUID.fromString(originStationId)));
+        Map<String, Object> dest = jdbc.queryForMap("select is_active from stations where id = :id::uuid", new MapSqlParameterSource("id", UUID.fromString(destinationStationId)));
+        if (!Boolean.TRUE.equals(origin.get("is_active")) || !Boolean.TRUE.equals(dest.get("is_active"))) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Origin or destination station is not active"));
+        }
+        Map<String, Object> prefixes = getPrefixes();
+        String stationCode = String.valueOf(origin.get("code")).toUpperCase();
+        String awbNumber = asString(body.get("awbNumber"));
+        if (awbNumber == null) awbNumber = nextMawbNumber(String.valueOf(prefixes.get("mawbPrefix")), stationCode);
+        String trackingNumber = asString(body.get("trackingNumber"));
+        if (trackingNumber == null) {
+            String suffix = awbNumber.contains("-") ? awbNumber.substring(awbNumber.lastIndexOf('-') + 1) : String.valueOf(System.currentTimeMillis());
+            trackingNumber = prefixes.get("trackingPrefix") + "-MAWB-" + stationCode + "-" + suffix;
+        }
+        String id = UUID.randomUUID().toString();
+        jdbc.update("""
+                insert into master_awbs (id, awb_number, tracking_number, order_number, sender_name, sender_address, sender_company, sender_phone, sender_city, sender_country,
+                  receiver_name, receiver_address, receiver_company, receiver_phone, receiver_city, receiver_country,
+                  description, freight, freight_rate, insurance, awb_pieces, awb_weight, chargeable_weight, volume_weight, length, width, height, volume,
+                  currency, customs_value, payment_mode, shipment_type, cargo_status, workflow_stage, workflow_status, warehouse_status, billing_status,
+                  origin_station_id, destination_station_id, airline_id, flight_number, departure_time, arrival_time, created_by_id, created_at, updated_at)
+                values (:id::uuid,:awb,:trk,:order,:sName,:sAddr,:sComp,:sPhone,:sCity,:sCountry,
+                  :rName,:rAddr,:rComp,:rPhone,:rCity,:rCountry,
+                  :desc,:freight,:freightRate,:insurance,:pieces,:weight,:chargeable,:volWeight,:length,:width,:height,:volume,
+                  :currency,:customsValue,cast(:paymentMode as "PaymentMode"),cast(:shipmentType as "ShipmentType"),cast('ACCEPTED' as "CargoStatus"),cast('EXPORT' as "WorkflowStage"),'ACCEPTED',cast('RECEIVED' as "WarehouseStatus"),cast('NOT_BILLED' as "BillingStatus"),
+                  :origin::uuid,:dest::uuid,:airline,:flight,cast(:dep as timestamp),cast(:arr as timestamp),:createdBy::uuid,now(),now())
+                """, new MapSqlParameterSource()
+                .addValue("id", id).addValue("awb", awbNumber).addValue("trk", trackingNumber).addValue("order", asString(body.get("orderNumber")))
+                .addValue("sName", asStringOrEmpty(body.get("senderName"))).addValue("sAddr", asStringOrEmpty(body.get("senderAddress"))).addValue("sComp", asString(body.get("senderCompany"))).addValue("sPhone", asString(body.get("senderPhone"))).addValue("sCity", asString(body.get("senderCity"))).addValue("sCountry", asString(body.get("senderCountry")))
+                .addValue("rName", asStringOrEmpty(body.get("receiverName"))).addValue("rAddr", asStringOrEmpty(body.get("receiverAddress"))).addValue("rComp", asString(body.get("receiverCompany"))).addValue("rPhone", asString(body.get("receiverPhone"))).addValue("rCity", asString(body.get("receiverCity"))).addValue("rCountry", asString(body.get("receiverCountry")))
+                .addValue("desc", asString(body.get("description"))).addValue("freight", asDouble(body.get("freight"))).addValue("freightRate", asDouble(body.get("freightRate"))).addValue("insurance", asDouble(body.get("insurance")))
+                .addValue("pieces", asInt(body.get("awbPieces"))).addValue("weight", asDouble(body.get("awbWeight"))).addValue("chargeable", asDouble(body.get("chargeableWeight"))).addValue("volWeight", asDouble(body.get("volumeWeight")))
+                .addValue("length", asDouble(body.get("length"))).addValue("width", asDouble(body.get("width"))).addValue("height", asDouble(body.get("height"))).addValue("volume", asDouble(body.get("volume")))
+                .addValue("currency", asStringOrDefault(body.get("currency"), "USD")).addValue("customsValue", asDouble(body.get("customsValue")))
+                .addValue("paymentMode", asStringOrDefault(body.get("paymentMode"), "PP")).addValue("shipmentType", asStringOrDefault(body.get("shipmentType"), "CAN_GUANGZHOU"))
+                .addValue("origin", originStationId).addValue("dest", destinationStationId)
+                .addValue("airline", asStringOrEmpty(body.get("airlineId"))).addValue("flight", asStringOrEmpty(body.get("flightNumber")))
+                .addValue("dep", asStringOrDefault(body.get("departureTime"), java.time.Instant.now().toString()))
+                .addValue("arr", asStringOrDefault(body.get("arrivalTime"), java.time.Instant.now().plusSeconds(6 * 3600).toString()))
+                .addValue("createdBy", user.userId()));
+        return getById(id, authentication);
+    }
+
+    private Map<String, Object> getPrefixes() {
+        List<Map<String, Object>> rows = jdbc.queryForList("select mawb_prefix, hawb_prefix, tracking_prefix from system_settings limit 1", new MapSqlParameterSource());
+        Map<String, Object> row = rows.isEmpty() ? Map.of() : rows.get(0);
+        Map<String, Object> out = new HashMap<>();
+        out.put("mawbPrefix", cleanPrefix(row.get("mawb_prefix"), "SFX-MAWB"));
+        out.put("hawbPrefix", cleanPrefix(row.get("hawb_prefix"), "SFX-HAWB"));
+        out.put("trackingPrefix", cleanPrefix(row.get("tracking_prefix"), "SFXTRK"));
+        return out;
+    }
+
+    private String cleanPrefix(Object value, String fallback) {
+        String v = value == null ? "" : String.valueOf(value).trim().toUpperCase().replaceAll("[^A-Z0-9-]", "").replaceAll("-+$", "");
+        return v.isEmpty() ? fallback : v;
+    }
+
+    private String nextMawbNumber(String prefix, String stationCode) {
+        String date = java.time.LocalDate.now().toString().replace("-", "");
+        String stem = prefix + "-" + stationCode.toUpperCase() + "-" + date + "-";
+        Integer count = jdbc.queryForObject("select count(*) from master_awbs where awb_number like :stem", new MapSqlParameterSource("stem", stem + "%"), Integer.class);
+        int n = count == null ? 0 : count;
+        return stem + String.format("%04d", n + 1);
+    }
+
+    private String asString(Object v) { return v == null ? null : (String.valueOf(v).trim().isEmpty() ? null : String.valueOf(v).trim()); }
+    private String asStringOrEmpty(Object v) { return v == null ? "" : String.valueOf(v); }
+    private String asStringOrDefault(Object v, String d) { String s = asString(v); return s == null ? d : s; }
+    private double asDouble(Object v) { if (v == null || String.valueOf(v).isBlank()) return 0d; try { return Double.parseDouble(String.valueOf(v)); } catch (Exception e) { return 0d; } }
+    private int asInt(Object v) { if (v == null || String.valueOf(v).isBlank()) return 0; try { return (int) Double.parseDouble(String.valueOf(v)); } catch (Exception e) { return 0; } }
+
     @GetMapping
     public ResponseEntity<?> list(
             @RequestParam(defaultValue = "1") int page,
