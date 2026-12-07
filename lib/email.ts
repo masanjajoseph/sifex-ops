@@ -25,7 +25,7 @@ function baseTemplate(content: string, title: string): string {
   .header p{margin:6px 0 0;color:rgba(255,255,255,0.8);font-size:14px}
   .body{background:#fff;border-radius:0 0 12px 12px;padding:32px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.08)}
   .footer{text-align:center;padding:20px 16px;font-size:12px;color:#888}
-  .btn{display:inline-block;background:#d00020;color:#fff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:600}
+   .btn{display:inline-block;background:#d00020;color:#fff!important;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:600}
   .code{background:#f4f4f6;border-radius:8px;padding:16px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:#d00020;margin:20px 0}
   .info{margin:16px 0;padding:12px 16px;background:#fef2f2;border-left:3px solid #d00020;border-radius:4px;font-size:13px;color:#444}
 </style>
@@ -83,7 +83,7 @@ export function passwordResetEmailTemplate(params: {
       Click the button below to choose a new password. This link expires in 1 hour.
     </p>
     <div style="margin:24px 0">
-      <a href="${params.resetUrl}" class="btn">Reset Password</a>
+       <a href="${params.resetUrl}" class="btn" style="color:#ffffff!important;text-decoration:none">Reset Password</a>
     </div>
     <p style="margin:12px 0 0;color:#888;font-size:13px">
       If the button does not work, copy and paste this link into your browser:
