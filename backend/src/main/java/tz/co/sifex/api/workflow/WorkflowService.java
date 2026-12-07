@@ -44,12 +44,22 @@ public class WorkflowService {
             throw new SecurityException("Missing permission: " + transition.requiredPermission());
         }
 
+        handleSpecialPrechecks(entityType, entityId, action, state, metadata);
+
         String newStatus = transition.to();
         String newStage = transition.nextStage() != null ? transition.nextStage() : state.workflowStage();
+
+        if ("ASSIGN_HAWB".equals(action) && "MasterAWB".equals(entityType)) {
+            assignHawbsToMaster(entityId, metadata);
+        }
 
         updateStatus(entityType, entityId, newStatus, newStage, transition.hawbToStatus());
         String auditId = insertAudit(entityType, entityId, action, transition, state, user, metadata, newStage);
         insertTimeline(entityType, entityId, action, transition, state, user, newStage);
+
+        if ("ASSIGN_FLIGHT".equals(action) && "MasterAWB".equals(entityType)) {
+            applyFlightToMaster(entityId, metadata);
+        }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", true);
@@ -60,6 +70,120 @@ public class WorkflowService {
         result.put("newWorkflowStage", newStage);
         result.put("auditLogId", auditId);
         return result;
+    }
+
+    private void handleSpecialPrechecks(String entityType, String entityId, String action, EntityState state, Map<String, Object> metadata) {
+        if (!"MasterAWB".equals(entityType)) return;
+        switch (action) {
+            case "ASSIGN_HAWB" -> {
+                List<String> hawbIds = extractStringList(metadata, "hawbIds");
+                if (hawbIds.isEmpty()) throw new IllegalArgumentException("Select at least one House AWB to assign.");
+                List<Map<String, Object>> hawbs = jdbc.queryForList("""
+                        select id::text as id, master_awb_id::text as master_awb_id
+                        from house_awbs where id in (:ids) and deleted_at is null
+                        """, new MapSqlParameterSource("ids", hawbIds.stream().map(UUID::fromString).toList()));
+                if (hawbs.isEmpty()) throw new IllegalArgumentException("No matching House AWBs found.");
+                long attachedElsewhere = hawbs.stream().filter(h -> h.get("master_awb_id") != null && !entityId.equals(String.valueOf(h.get("master_awb_id")))).count();
+                if (attachedElsewhere > 0) throw new IllegalArgumentException(attachedElsewhere + " selected House AWB(s) already belong to another Master AWB.");
+            }
+            case "ASSIGN_MAWB" -> {
+                Integer count = jdbc.queryForObject("""
+                        select count(*) from house_awbs
+                        where master_awb_id = :id::uuid and deleted_at is null
+                          and workflow_status not in ('READY_FOR_MANIFEST','MANIFESTED')
+                        """, new MapSqlParameterSource("id", entityId), Integer.class);
+                if (count == null || count == 0) {
+                    Integer attached = jdbc.queryForObject("select count(*) from house_awbs where master_awb_id = :id::uuid and deleted_at is null",
+                            new MapSqlParameterSource("id", entityId), Integer.class);
+                    if (attached == null || attached == 0) throw new IllegalArgumentException("No House AWBs attached to this Master AWB. Generate HAWBs first.");
+                    throw new IllegalArgumentException("All House AWBs are already assigned to the manifest.");
+                }
+            }
+            case "GENERATE_MANIFEST" -> {
+                if (!List.of("ASSIGNED", "LOADED", "MAWB_ASSIGNED").contains(state.status())) {
+                    throw new IllegalArgumentException("Assign House AWBs to this Master AWB before generating a manifest.");
+                }
+                List<Map<String, Object>> hawbs = jdbc.queryForList("select workflow_status from house_awbs where master_awb_id = :id::uuid and deleted_at is null",
+                        new MapSqlParameterSource("id", entityId));
+                if (hawbs.isEmpty()) throw new IllegalArgumentException("No House AWBs attached. Assign House AWBs before generating Manifest.");
+                List<String> ready = List.of("ASSIGNED", "READY_FOR_MANIFEST", "MANIFESTED", "LOADED");
+                boolean notReady = hawbs.stream().anyMatch(h -> !ready.contains(String.valueOf(h.get("workflow_status"))));
+                if (notReady) throw new IllegalArgumentException("Assign all House AWBs before generating Manifest.");
+            }
+            case "DEPART_FLIGHT" -> {
+                Map<String, Object> mawb = jdbc.queryForMap("select cargo_status::text as cargo_status, manifest_number from master_awbs where id = :id::uuid",
+                        new MapSqlParameterSource("id", entityId));
+                if ("MANIFESTED".equals(state.status()) && !"LOADED".equals(String.valueOf(mawb.get("cargo_status")))) {
+                    throw new IllegalArgumentException("Complete loading before the flight can depart.");
+                }
+                if ("LOADED".equals(state.status()) && (mawb.get("manifest_number") == null || String.valueOf(mawb.get("manifest_number")).isBlank())) {
+                    throw new IllegalArgumentException("Generate the manifest before the flight can depart.");
+                }
+            }
+            case "ASSIGN_FLIGHT" -> {
+                // flight resolution is simplified; require flightId in metadata or existing flight number
+                String flightId = metadata == null ? null : asString(metadata.get("flightId"));
+                if (flightId == null || flightId.isBlank()) {
+                    // allow if MAWB already has a flight number; full resolution can be added later
+                    Map<String, Object> mawb = jdbc.queryForMap("select flight_number from master_awbs where id = :id::uuid",
+                            new MapSqlParameterSource("id", entityId));
+                    Object fn = mawb.get("flight_number");
+                    if (fn == null || String.valueOf(fn).isBlank()) {
+                        throw new IllegalArgumentException("No flight found for this Master AWB. Assign a flight number first.");
+                    }
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private void assignHawbsToMaster(String entityId, Map<String, Object> metadata) {
+        List<String> hawbIds = extractStringList(metadata, "hawbIds");
+        if (hawbIds.isEmpty()) return;
+        jdbc.update("""
+                update house_awbs
+                set master_awb_id = :mawbId::uuid, workflow_status = 'ASSIGNED', workflow_stage = cast('EXPORT' as "WorkflowStage"), updated_at = now()
+                where id in (:ids) and deleted_at is null
+                """, new MapSqlParameterSource()
+                .addValue("mawbId", entityId)
+                .addValue("ids", hawbIds.stream().map(UUID::fromString).toList()));
+    }
+
+    private void applyFlightToMaster(String entityId, Map<String, Object> metadata) {
+        String flightId = metadata == null ? null : asString(metadata.get("flightId"));
+        if (flightId == null || flightId.isBlank()) return;
+        List<Map<String, Object>> flights = jdbc.queryForList("""
+                select flight_number, airline_id from flights where id = :id::uuid limit 1
+                """, new MapSqlParameterSource("id", flightId));
+        if (flights.isEmpty()) return;
+        Map<String, Object> flight = flights.get(0);
+        jdbc.update("""
+                update master_awbs set flight_number = :flightNumber, airline_id = :airlineId, updated_at = now() where id = :id::uuid
+                """, new MapSqlParameterSource()
+                .addValue("id", entityId)
+                .addValue("flightNumber", flight.get("flight_number"))
+                .addValue("airlineId", flight.get("airline_id")));
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> extractStringList(Map<String, Object> metadata, String key) {
+        if (metadata == null) return List.of();
+        Object v = metadata.get(key);
+        if (!(v instanceof List<?> list)) return List.of();
+        List<String> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item != null) {
+                String s = String.valueOf(item).trim();
+                if (!s.isEmpty()) out.add(s);
+            }
+        }
+        return out;
+    }
+
+    private String asString(Object value) {
+        if (value == null) return null;
+        String s = String.valueOf(value).trim();
+        return s.isEmpty() ? null : s;
     }
 
     private EntityState loadState(String entityType, String entityId) {

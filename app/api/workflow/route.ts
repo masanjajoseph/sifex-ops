@@ -127,9 +127,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   // Spring Boot bridge: move workflow execution to /api/v2 when enabled.
-  // Special MAWB actions below remain local until ported to Spring Boot.
-  const springSpecial = new Set(["ASSIGN_HAWB", "ASSIGN_MAWB", "GENERATE_MANIFEST", "DEPART_FLIGHT", "ASSIGN_FLIGHT"]);
-  if (isSpringApiEnabled() && !springSpecial.has(action)) {
+  if (isSpringApiEnabled()) {
     const spring = await springApiFetch("/api/v2/workflow", {
       method: "POST",
       body: JSON.stringify({ entityType, entityId, action, metadata, locationId }),
