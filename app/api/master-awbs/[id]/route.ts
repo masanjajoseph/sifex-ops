@@ -83,6 +83,23 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
 
   const body = await req.json();
 
+  if (isSpringApiEnabled()) {
+    // Status changes must go through workflow engine endpoint.
+    if (body.workflowStatus !== undefined || body.workflowStage !== undefined || body.cargoStatus !== undefined) {
+      return apiError(new AppError(
+        "Status fields are managed by the Workflow Engine. Use /api/workflow with an allowed action.",
+        400,
+        "WORKFLOW_MANAGED_FIELD",
+      ));
+    }
+    const spring = await springApiFetch(`/api/v2/master-awbs/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   const allowedFields = [
     "cargoStatus", "warehouseStatus", "billingStatus", "workflowStatus", "workflowStage",
     "airlineId", "flightNumber", "departureTime", "arrivalTime",

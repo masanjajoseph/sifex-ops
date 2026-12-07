@@ -136,6 +136,44 @@ public class MasterAwbController {
         return stem + String.format("%04d", n + 1);
     }
 
+    @PatchMapping("/{id}")
+    public ResponseEntity<?> patch(@PathVariable String id, @RequestBody Map<String, Object> body, Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser)) {
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
+        }
+        List<Map<String, Object>> existing = jdbc.queryForList("select id::text as id, cargo_status::text as cargo_status, workflow_status from master_awbs where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
+        if (existing.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Master AWB not found"));
+        if (body.containsKey("cargoStatus")) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "cargoStatus is managed by the Workflow Engine. Use /api/v2/workflow with an allowed action."));
+        if (body.containsKey("workflowStatus") || body.containsKey("workflowStage")) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "workflowStatus/workflowStage are managed by the Workflow Engine. Use /api/v2/workflow with an allowed action."));
+
+        Map<String, String> allowed = new LinkedHashMap<>();
+        allowed.put("airlineId","airline_id"); allowed.put("flightNumber","flight_number"); allowed.put("departureTime","departure_time"); allowed.put("arrivalTime","arrival_time");
+        allowed.put("currentStationId","current_station_id"); allowed.put("awbPieces","awb_pieces"); allowed.put("awbWeight","awb_weight"); allowed.put("volume","volume");
+        allowed.put("chargeableWeight","chargeable_weight"); allowed.put("description","description"); allowed.put("orderNumber","order_number");
+        allowed.put("senderName","sender_name"); allowed.put("senderAddress","sender_address"); allowed.put("senderCompany","sender_company"); allowed.put("senderPhone","sender_phone");
+        allowed.put("receiverName","receiver_name"); allowed.put("receiverAddress","receiver_address"); allowed.put("receiverCompany","receiver_company"); allowed.put("receiverPhone","receiver_phone");
+        allowed.put("manifestId","manifest_id"); allowed.put("manifestNumber","manifest_number"); allowed.put("customsDeclarationId","customs_declaration_id"); allowed.put("customsStatus","customs_status");
+        allowed.put("warehouseStatus","warehouse_status"); allowed.put("billingStatus","billing_status");
+
+        List<String> sets = new ArrayList<>();
+        MapSqlParameterSource params = new MapSqlParameterSource("id", UUID.fromString(id));
+        for (var e : allowed.entrySet()) {
+            if (!body.containsKey(e.getKey())) continue;
+            String p = e.getKey(); String col = e.getValue(); Object v = body.get(e.getKey());
+            if (List.of("currentStationId","manifestId").contains(p)) { sets.add(col+" = :"+p+"::uuid"); params.addValue(p, asString(v)); }
+            else if (List.of("departureTime","arrivalTime").contains(p)) { sets.add(col+" = cast(:"+p+" as timestamp)"); params.addValue(p, asString(v)); }
+            else if ("awbPieces".equals(p)) { sets.add(col+" = :"+p); params.addValue(p, asInt(v)); }
+            else if (List.of("awbWeight","volume","chargeableWeight").contains(p)) { sets.add(col+" = :"+p); params.addValue(p, asDouble(v)); }
+            else if ("warehouseStatus".equals(p)) { sets.add(col+" = cast(:"+p+" as \"WarehouseStatus\")"); params.addValue(p, asString(v)); }
+            else if ("billingStatus".equals(p)) { sets.add(col+" = cast(:"+p+" as \"BillingStatus\")"); params.addValue(p, asString(v)); }
+            else { sets.add(col+" = :"+p); params.addValue(p, v == null ? null : String.valueOf(v)); }
+        }
+        if (sets.isEmpty()) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "No valid fields to update"));
+        sets.add("updated_at = now()");
+        jdbc.update("update master_awbs set " + String.join(", ", sets) + " where id=:id::uuid", params);
+        return getById(id, authentication);
+    }
+
     private String asString(Object v) { return v == null ? null : (String.valueOf(v).trim().isEmpty() ? null : String.valueOf(v).trim()); }
     private String asStringOrEmpty(Object v) { return v == null ? "" : String.valueOf(v); }
     private String asStringOrDefault(Object v, String d) { String s = asString(v); return s == null ? d : s; }
