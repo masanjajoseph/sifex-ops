@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { postWorkflowAction } from '@/lib/pwa/workflow-client';
 
 type TabId = 'overview' | 'cargo' | 'documents' | 'customs' | 'timeline' | 'consignee';
 
@@ -123,13 +124,12 @@ export default function ImportOperationsCenter() {
     if (!params.id || actionLoading) return;
     setActionLoading(action);
     try {
-      const res = await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entityType: 'MasterAWB', entityId: params.id, action }),
-      });
-      if (res.ok) fetchShipment();
-      else { const err = await res.json(); alert(err.error || 'Action failed'); }
+      const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId: String(params.id), action });
+      if (result.ok) {
+        if (!result.queued) await fetchShipment();
+      } else {
+        alert(result.error || 'Action failed');
+      }
     } catch { alert('Network error'); }
     finally { setActionLoading(null); setConfirmAction(null); }
   };

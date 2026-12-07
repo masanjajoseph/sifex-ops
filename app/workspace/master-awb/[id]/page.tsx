@@ -14,6 +14,7 @@ import { SkeletonCard } from '@/components/ui/Skeleton';
 import { DatePicker } from '@/components/ui/date-picker';
 import { WorkflowProgress } from '@/components/cargo/WorkflowProgress';
 import { cn } from '@/lib/utils';
+import { postWorkflowAction } from '@/lib/pwa/workflow-client';
 
 interface ShipmentDetail {
   id: string;
@@ -138,14 +139,10 @@ export default function MasterAWBDtailPage() {
     if (!shipment) return;
     setIsTransitioning(true);
     try {
-      const res = await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entityType: 'MasterAWB', entityId: shipment.id, action }),
-      });
-      if (res.ok) {
+      const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId: shipment.id, action });
+      if (result.ok) {
         setWorkflowActions([]);
-        await fetchDetail();
+        if (!result.queued) await fetchDetail();
       }
     } finally {
       setIsTransitioning(false);

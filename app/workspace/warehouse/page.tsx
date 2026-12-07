@@ -16,6 +16,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { postWorkflowAction } from '@/lib/pwa/workflow-client';
 
 interface DashboardStats {
   awaitingStorage: number;
@@ -106,12 +107,8 @@ export default function WarehousePage() {
 
   const handleAction = async (action: string, entityId: string) => {
     try {
-      await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entityType: 'MasterAWB', entityId, action }),
-      });
-      fetchData();
+      const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId, action });
+      if (result.ok && !result.queued) fetchData();
     } catch {}
   };
 
@@ -140,18 +137,16 @@ export default function WarehousePage() {
     if (!assignEntity || !selectedLocation || assignSaving) return;
     setAssignSaving(true);
     try {
-      await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          entityType: 'MasterAWB',
-          entityId: assignEntity,
-          action: 'ASSIGN_SHELF',
-          locationId: selectedLocation,
-        }),
+      const result = await postWorkflowAction({
+        entityType: 'MasterAWB',
+        entityId: assignEntity,
+        action: 'ASSIGN_SHELF',
+        locationId: selectedLocation,
       });
-      setAssignEntity(null);
-      fetchData();
+      if (result.ok) {
+        setAssignEntity(null);
+        if (!result.queued) fetchData();
+      }
     } catch {} finally { setAssignSaving(false); }
   };
 

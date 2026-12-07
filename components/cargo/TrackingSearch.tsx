@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { TrackingTimeline, TrackingTimelineSkeleton } from './TrackingTimeline';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { offlineStorage } from '@/lib/offline-storage';
 
 interface TrackingResult {
   entityType: string;
@@ -31,6 +32,7 @@ export function TrackingSearch({ initialQuery }: { initialQuery?: string }) {
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState('');
   const [searched, setSearched] = useState(false);
+  const [offlineSnapshotAt, setOfflineSnapshotAt] = useState<number | null>(null);
 
   const handleSearch = useCallback(async (q: string) => {
     if (!q.trim()) return;
@@ -38,6 +40,7 @@ export function TrackingSearch({ initialQuery }: { initialQuery?: string }) {
     setResult(null);
     setNotFound(false);
     setError('');
+    setOfflineSnapshotAt(null);
     setSearched(true);
 
     try {
@@ -47,13 +50,27 @@ export function TrackingSearch({ initialQuery }: { initialQuery?: string }) {
         return;
       }
       if (!res.ok) {
-        setError('Failed to fetch tracking data');
+        const cached = await offlineStorage.getTrackingResult(q);
+        if (cached) {
+          setResult(cached.data);
+          setOfflineSnapshotAt(cached.lastSynced);
+        } else {
+          setError('Failed to fetch tracking data');
+        }
         return;
       }
       const data = await res.json();
-      setResult(data.data || data);
+      const trackingResult = data.data || data;
+      setResult(trackingResult);
+      await offlineStorage.saveTrackingResult(q, trackingResult);
     } catch {
-      setError('Network error. Please try again.');
+      const cached = await offlineStorage.getTrackingResult(q);
+      if (cached) {
+        setResult(cached.data);
+        setOfflineSnapshotAt(cached.lastSynced);
+      } else {
+        setError('Network error. No saved tracking data is available on this device.');
+      }
     } finally {
       setLoading(false);
     }
@@ -112,6 +129,11 @@ export function TrackingSearch({ initialQuery }: { initialQuery?: string }) {
       {/* Results */}
       {result && (
         <div className="space-y-4">
+          {offlineSnapshotAt && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+              Offline snapshot ΓÇö last updated {new Date(offlineSnapshotAt).toLocaleString()}.
+            </div>
+          )}
           <div className="flex items-center gap-3 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900">
             <div className="rounded-lg bg-blue-50 p-2 dark:bg-blue-950/50">
               {entityIcon}

@@ -97,6 +97,10 @@ export default function BillingPage() {
 
   const handleReceivePayment = async () => {
     if (!payRecord || paySaving) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setPayError('Payment confirmation requires an internet connection. Reconnect and try again.');
+      return;
+    }
     setPaySaving(true);
     setPayError('');
     try {

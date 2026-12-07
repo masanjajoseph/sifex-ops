@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useWorkflowQueueSubscription } from '@/hooks/useRealtimeSubscription';
+import { postWorkflowAction } from '@/lib/pwa/workflow-client';
 
 interface ImportItem {
   id: string;
@@ -128,17 +129,12 @@ export default function ImportPage() {
 
   const handleAction = async (action: string, entityId: string) => {
     try {
-      const res = await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entityType: 'MasterAWB', entityId, action }),
-      });
-      if (!res.ok) {
-        const j = await res.json().catch(() => null);
-        window.alert(j?.error || 'Action could not be completed');
+      const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId, action });
+      if (!result.ok) {
+        window.alert(result.error || 'Action could not be completed');
         return;
       }
-      fetchData();
+      if (!result.queued) fetchData();
     } catch {}
   };
 
@@ -146,24 +142,24 @@ export default function ImportPage() {
     if (!reportEntity || reportSaving) return;
     setReportSaving(true);
     try {
-      await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          entityType: 'MasterAWB',
-          entityId: reportEntity.id,
-          action: reportEntity.type === 'damage' ? 'REPORT_DAMAGE' : 'REPORT_MISSING',
-          metadata: {
-            notes: reportDescription,
-            pieces: reportPieces ? parseInt(reportPieces) : undefined,
-            reportType: reportEntity.type,
-          },
-        }),
+      const result = await postWorkflowAction({
+        entityType: 'MasterAWB',
+        entityId: reportEntity.id,
+        action: reportEntity.type === 'damage' ? 'REPORT_DAMAGE' : 'REPORT_MISSING',
+        metadata: {
+          notes: reportDescription,
+          pieces: reportPieces ? parseInt(reportPieces) : undefined,
+          reportType: reportEntity.type,
+        },
       });
+      if (!result.ok) {
+        window.alert(result.error || 'Report could not be submitted');
+        return;
+      }
       setReportEntity(null);
       setReportDescription('');
       setReportPieces('');
-      fetchData();
+      if (!result.queued) fetchData();
     } catch {} finally {
       setReportSaving(false);
     }
@@ -228,32 +224,29 @@ export default function ImportPage() {
 
     setVerifyRunning(true);
     setVerifyError('');
+    let queuedAny = false;
     try {
       for (const step of runSteps) {
         setVerifyProgress(step.label);
-        const res = await fetch('/api/workflow', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            entityType: 'MasterAWB',
-            entityId: verifyEntity.id,
-            action: step.action,
-            metadata: {
-              verifiedPieces: verifyPieces ? parseInt(verifyPieces) : undefined,
-              verifiedWeight: verifyWeight ? parseFloat(verifyWeight) : undefined,
-              notes: verifyNotes || undefined,
-            },
-          }),
+        const result = await postWorkflowAction({
+          entityType: 'MasterAWB',
+          entityId: verifyEntity.id,
+          action: step.action,
+          metadata: {
+            verifiedPieces: verifyPieces ? parseInt(verifyPieces) : undefined,
+            verifiedWeight: verifyWeight ? parseFloat(verifyWeight) : undefined,
+            notes: verifyNotes || undefined,
+          },
         });
-        if (!res.ok) {
-          const j = await res.json().catch(() => ({}));
-          setVerifyError(`Could not complete "${step.label}": ${j.error || 'workflow rejected the transition'}`);
+        if (!result.ok) {
+          setVerifyError(`Could not complete "${step.label}": ${result.error || 'workflow rejected the transition'}`);
           return;
         }
+        if (result.queued) queuedAny = true;
       }
       setVerifyEntity(null);
       setVerifyProgress('');
-      await fetchData();
+      if (!queuedAny) await fetchData();
     } catch {
       setVerifyError('Verification failed. Please try again.');
     } finally {

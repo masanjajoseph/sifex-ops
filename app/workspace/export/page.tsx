@@ -13,6 +13,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/button';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { FilterBar } from '@/components/ui/FilterBar';
+import { postWorkflowAction } from '@/lib/pwa/workflow-client';
 
 interface MasterAWB {
   id: string;
@@ -241,22 +242,17 @@ export default function ExportPage() {
     setAssignSaving(true);
     setAssignError('');
     try {
-      const res = await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          entityType: 'MasterAWB',
-          entityId: assignMawbId,
-          action: 'ASSIGN_HAWB',
-          metadata: { hawbIds: assignSelected },
-        }),
+      const result = await postWorkflowAction({
+        entityType: 'MasterAWB',
+        entityId: assignMawbId,
+        action: 'ASSIGN_HAWB',
+        metadata: { hawbIds: assignSelected },
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        throw new Error(err?.error || 'Failed to assign House AWBs');
+      if (!result.ok) {
+        throw new Error(result.error || 'Failed to assign House AWBs');
       }
       setAssignMawbId(null);
-      fetchData();
+      if (!result.queued) fetchData();
     } catch (e) {
       setAssignError(e instanceof Error ? e.message : 'Failed to assign House AWBs');
     } finally {
@@ -285,17 +281,14 @@ export default function ExportPage() {
     };
     if (navActions[action]) { navActions[action](); return; }
     try {
-      const res = await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entityType: 'MasterAWB', entityId: mawbId, action }),
-      });
-      if (res.ok) {
-        fetchData();
-        router.refresh();
+      const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId: mawbId, action });
+      if (result.ok) {
+        if (!result.queued) {
+          fetchData();
+          router.refresh();
+        }
       } else {
-        const err = await res.json();
-        setActionErrors(prev => ({ ...prev, [mawbId]: err.error || 'Action failed' }));
+        setActionErrors(prev => ({ ...prev, [mawbId]: result.error || 'Action failed' }));
       }
     } catch (e) { setActionErrors(prev => ({ ...prev, [mawbId]: 'Network error' })); }
   };
