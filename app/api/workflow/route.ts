@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler, AppError, NotFoundError } from "@/lib/errors";
 import { workflowEngine } from "@/lib/workflow-engine";
@@ -6,6 +6,7 @@ import { getModuleForStatus, findTransition } from "@/lib/workflow-engine/defini
 import { getAvailableActions, ActionContext } from "@/lib/workflow-engine/actions";
 import { WorkflowContext, WorkflowModule } from "@/lib/workflow-engine/types";
 import { prisma } from "@/lib/prisma";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -123,6 +124,25 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   const transition = findTransition(currentStatus!, action);
   if (!transition) {
     return apiError(new AppError(`No valid transition found for status ${currentStatus} and action ${action}`, 400, "INVALID_TRANSITION"));
+  }
+
+  // Spring Boot bridge: move workflow execution to /api/v2 when enabled.
+  // Special MAWB actions below remain local until ported to Spring Boot.
+  const springSpecial = new Set(["ASSIGN_HAWB", "ASSIGN_MAWB", "GENERATE_MANIFEST", "DEPART_FLIGHT", "ASSIGN_FLIGHT"]);
+  if (isSpringApiEnabled() && !springSpecial.has(action)) {
+    const spring = await springApiFetch("/api/v2/workflow", {
+      method: "POST",
+      body: JSON.stringify({ entityType, entityId, action, metadata, locationId }),
+      user: {
+        id: session.user.id!,
+        email: session.user.email,
+        permissions: session.user.permissions || [],
+        roles: session.user.roles || [],
+        departmentId: session.user.departmentId || null,
+        branchId: (session.user as any).branchId || null,
+      },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
   }
 
   // --- Special handling for ASSIGN_HAWB (bulk attach existing HAWBs) ---
