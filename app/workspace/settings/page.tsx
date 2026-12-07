@@ -57,6 +57,8 @@ export default function SettingsPage() {
   });
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [settingsSaving, setSettingsSaving] = useState(false);
+  const [stationsSaving, setStationsSaving] = useState(false);
+  const [numberingSaving, setNumberingSaving] = useState(false);
 
   const [exCurrency, setExCurrency] = useState('TZS');
   const [exRate, setExRate] = useState(0);
@@ -143,8 +145,7 @@ export default function SettingsPage() {
 
   useEffect(() => { loadSettings(); loadStations(); loadFreightRates(); loadExchangeRates(); loadAWBTypes(); loadCurrencies(); }, [loadSettings, loadStations, loadFreightRates, loadExchangeRates, loadAWBTypes, loadCurrencies]);
 
-  const handleSaveSettings = async () => {
-    setSettingsSaving(true);
+  const persistSettings = async (): Promise<boolean> => {
     setSettingsSaved(false);
     try {
       const res = await fetch('/api/settings', {
@@ -155,12 +156,31 @@ export default function SettingsPage() {
       if (res.ok) {
         setSettingsSaved(true);
         setTimeout(() => setSettingsSaved(false), 3000);
+        return true;
       } else {
         const err = await res.json();
         console.error('Settings save error:', err);
       }
     } catch {}
+    return false;
+  };
+
+  const handleSaveSettings = async () => {
+    setSettingsSaving(true);
+    await persistSettings();
     setSettingsSaving(false);
+  };
+
+  const handleSaveStations = async () => {
+    setStationsSaving(true);
+    await persistSettings();
+    setStationsSaving(false);
+  };
+
+  const handleSaveNumbering = async () => {
+    setNumberingSaving(true);
+    await persistSettings();
+    setNumberingSaving(false);
   };
 
   const handleStationToggle = (stationId: string, checked: boolean) => {
@@ -332,7 +352,7 @@ export default function SettingsPage() {
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Active Stations</h3>
-            {canUpdate && <Button size="sm" onClick={handleSaveSettings} disabled={settingsSaving}><Save className="mr-1 h-3 w-3" />{settingsSaving ? 'Saving...' : 'Save'}</Button>}
+            {canUpdate && <Button size="sm" onClick={handleSaveStations} disabled={stationsSaving}><Save className="mr-1 h-3 w-3" />{stationsSaving ? 'Saving...' : 'Save'}</Button>}
           </div>
           <div className="flex flex-wrap gap-2">
             {stations.length === 0 ? (
@@ -355,7 +375,7 @@ export default function SettingsPage() {
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="mb-4 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Document Numbering</h3>
-            {canUpdate && <Button size="sm" onClick={handleSaveSettings} disabled={settingsSaving}><Save className="mr-1 h-3 w-3" />{settingsSaving ? 'Saving...' : 'Save'}</Button>}
+            {canUpdate && <Button size="sm" onClick={handleSaveNumbering} disabled={numberingSaving}><Save className="mr-1 h-3 w-3" />{numberingSaving ? 'Saving...' : 'Save'}</Button>}
           </div>
           <div className="space-y-4">
             <div className="space-y-1.5">
