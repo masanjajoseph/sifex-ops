@@ -186,6 +186,14 @@ export const DELETE = withErrorHandler(async (req: NextRequest, { params }: { pa
   }
 
   const { id } = await params;
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/master-awbs/${id}`, {
+      method: "DELETE",
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const existing = await prisma.masterAWB.findFirst({
     where: { id,  deletedAt: null },
   });

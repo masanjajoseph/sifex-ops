@@ -136,6 +136,16 @@ public class MasterAwbController {
         return stem + String.format("%04d", n + 1);
     }
 
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> delete(@PathVariable String id, Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser)) {
+            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
+        }
+        int updated = jdbc.update("update master_awbs set deleted_at = now(), updated_at = now() where id = :id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
+        if (updated == 0) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Master AWB not found"));
+        return ResponseEntity.ok(Map.of("success", true, "data", Map.of("deleted", true)));
+    }
+
     @PatchMapping("/{id}")
     public ResponseEntity<?> patch(@PathVariable String id, @RequestBody Map<String, Object> body, Authentication authentication) {
         if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser)) {
