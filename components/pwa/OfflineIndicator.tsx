@@ -26,9 +26,8 @@ function entityLabel(item: WorkflowOutboxItem): string {
 }
 
 export function OfflineIndicator() {
-  const [online, setOnline] = useState(() =>
-    typeof navigator !== "undefined" ? navigator.onLine : true,
-  );
+  const [mounted, setMounted] = useState(false);
+  const [online, setOnline] = useState(true);
   const [items, setItems] = useState<WorkflowOutboxItem[]>([]);
   const [open, setOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -66,6 +65,8 @@ export function OfflineIndicator() {
   }, [refresh]);
 
   useEffect(() => {
+    setMounted(true);
+    setOnline(navigator.onLine);
     refresh();
 
     const updateOnline = () => {
@@ -95,6 +96,9 @@ export function OfflineIndicator() {
   const pending = items.filter((item) => item.status !== "CONFLICT").length;
   const conflicts = items.filter((item) => item.status === "CONFLICT").length;
 
+  // Render after hydration only: IndexedDB and navigator.onLine are not
+  // available during SSR, and rendering them early causes a hydration mismatch.
+  if (!mounted) return null;
   if (online && pending === 0 && conflicts === 0) return null;
 
   return (
