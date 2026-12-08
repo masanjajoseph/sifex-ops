@@ -183,6 +183,63 @@ public class OperationalReferenceController {
         }
     }
 
+    @GetMapping("/api/v2/quotes")
+    public ResponseEntity<?> quotes(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int limit,
+                                    @RequestParam(required = false) String status, @RequestParam(required = false) String customerId,
+                                    Authentication authentication) {
+        if (principal(authentication) == null) return unauthorized();
+        page = Math.max(1, page); limit = Math.min(100, Math.max(1, limit));
+        StringBuilder where = new StringBuilder(" where q.deleted_at is null ");
+        MapSqlParameterSource p = new MapSqlParameterSource().addValue("limit", limit).addValue("offset", (page - 1) * limit);
+        if (str(status) != null) { where.append(" and q.status = :status "); p.addValue("status", status); }
+        if (str(customerId) != null) { where.append(" and q.customer_id = :customerId::uuid "); p.addValue("customerId", customerId); }
+        Integer total = jdbc.queryForObject("select count(*) from quotation_requests q" + where, p, Integer.class);
+        List<Map<String, Object>> items = jdbc.queryForList("""
+                select q.id::text as id, q.customer_id::text as "customerId", q.quote_number as "quoteNumber", q.status,
+                       q.shipment_type::text as "shipmentType", q.description, q.pieces, q.weight, q.volume,
+                       q.chargeable_weight as "chargeableWeight", q.origin_station_id::text as "originStationId",
+                       q.destination_station_id::text as "destinationStationId", q.freight_cost as "freightCost",
+                       q.transport_cost as "transportCost", q.warehouse_cost as "warehouseCost", q.customs_cost as "customsCost",
+                       q.consolidation_cost as "consolidationCost", q.total_amount as "totalAmount", q.currency,
+                       q.valid_until as "validUntil", q.created_at as "createdAt", q.updated_at as "updatedAt",
+                       jsonb_build_object('id', c.id::text, 'name', c.name, 'code', c.code, 'email', c.email, 'phone', c.phone) as customer
+                from quotation_requests q join customers c on c.id = q.customer_id
+                """ + where + " order by q.created_at desc limit :limit offset :offset", p);
+        int t = total == null ? 0 : total;
+        return ok(items, Map.of("page", page, "limit", limit, "total", t, "totalPages", (int) Math.ceil(t / (double) limit)));
+    }
+
+    @PostMapping("/api/v2/quotes")
+    public ResponseEntity<?> createQuote(@RequestBody Map<String, Object> body, Authentication authentication) {
+        if (principal(authentication) == null) return unauthorized();
+        String customerId = str(body.get("customerId"));
+        if (customerId == null) return bad("customerId is required");
+        String id = UUID.randomUUID().toString();
+        String quoteNumber = "Q-" + (10000 + new Random().nextInt(90000));
+        // A collision is exceptionally unlikely, but preserve the unique-number invariant.
+        while (Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from quotation_requests where quote_number=:number)", new MapSqlParameterSource("number", quoteNumber), Boolean.class))) {
+            quoteNumber = "Q-" + (10000 + new Random().nextInt(90000));
+        }
+        jdbc.update("""
+                insert into quotation_requests (id, customer_id, quote_number, status, shipment_type, description, pieces, weight, volume,
+                  chargeable_weight, origin_station_id, destination_station_id, freight_cost, transport_cost, warehouse_cost, customs_cost,
+                  consolidation_cost, total_amount, currency, valid_until, created_at, updated_at)
+                values (:id::uuid, :customerId::uuid, :quoteNumber, 'DRAFT', cast(:shipmentType as "ShipmentType"), :description,
+                  :pieces, :weight, :volume, :chargeableWeight, :origin::uuid, :destination::uuid, :freightCost, :transportCost,
+                  :warehouseCost, :customsCost, :consolidationCost, :totalAmount, :currency, cast(:validUntil as timestamptz), now(), now())
+                """, new MapSqlParameterSource().addValue("id", id).addValue("customerId", customerId).addValue("quoteNumber", quoteNumber)
+                .addValue("shipmentType", str(body.get("shipmentType"))).addValue("description", str(body.get("description")))
+                .addValue("pieces", integer(body.get("pieces"), 0)).addValue("weight", number(body.get("weight"))).addValue("volume", number(body.get("volume")))
+                .addValue("chargeableWeight", number(body.get("chargeableWeight"))).addValue("origin", str(body.get("originStationId")))
+                .addValue("destination", str(body.get("destinationStationId"))).addValue("freightCost", number(body.get("freightCost")))
+                .addValue("transportCost", number(body.get("transportCost"))).addValue("warehouseCost", number(body.get("warehouseCost")))
+                .addValue("customsCost", number(body.get("customsCost"))).addValue("consolidationCost", number(body.get("consolidationCost")))
+                .addValue("totalAmount", number(body.get("totalAmount"))).addValue("currency", strOr(body.get("currency"), "USD"))
+                .addValue("validUntil", str(body.get("validUntil"))));
+        List<Map<String, Object>> result = jdbc.queryForList("select id::text as id, quote_number as \"quoteNumber\", status, customer_id::text as \"customerId\" from quotation_requests where id=:id::uuid", new MapSqlParameterSource("id", id));
+        return ResponseEntity.status(201).body(Map.of("success", true, "data", result.get(0)));
+    }
+
     private AuthenticatedUser principal(Authentication a) { return a != null && a.getPrincipal() instanceof AuthenticatedUser u ? u : null; }
     private ResponseEntity<?> ok(Object data) { return ResponseEntity.ok(Map.of("success", true, "data", data)); }
     private ResponseEntity<?> ok(Object data, Map<String, Object> meta) { return ResponseEntity.ok(Map.of("success", true, "data", data, "meta", meta)); }

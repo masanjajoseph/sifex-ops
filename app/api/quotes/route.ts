@@ -4,6 +4,7 @@ import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import crypto from "crypto";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 const CreateQuoteSchema = z.object({
   customerId: z.string().uuid(),
@@ -31,6 +32,11 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const session = await auth();
   if (!session?.user) {
     return apiError(new Error("Unauthorized"), 401);
+  }
+  if (isSpringApiEnabled()) {
+    const url = new URL(req.url);
+    const spring = await springApiFetch(`/api/v2/quotes${url.search}`, { method: "GET", user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null } });
+    return NextResponse.json(spring.data, { status: spring.status });
   }
 
   const { searchParams } = new URL(req.url);
@@ -67,6 +73,10 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   const body = await req.json();
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/quotes`, { method: "POST", body: JSON.stringify(body), user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null } });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const parsed = CreateQuoteSchema.safeParse(body);
   if (!parsed.success) {
     return apiError(new Error(parsed.error.issues.map((e: { message: string }) => e.message).join(", ")), 400);
