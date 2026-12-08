@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiSuccess, apiError, withErrorHandler, NotFoundError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
 export const GET = withErrorHandler(async (req: NextRequest) => {
+  if (isSpringApiEnabled()) {
+    const url = new URL(req.url);
+    const spring = await springApiFetch(`/api/v2/tracking${url.search}`, { method: "GET" });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const { searchParams } = new URL(req.url);
   const number = searchParams.get("number")?.trim();
   const barcode = searchParams.get("barcode")?.trim();
