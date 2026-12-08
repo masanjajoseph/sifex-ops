@@ -1,14 +1,20 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/services/audit";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
 export const GET = withErrorHandler(async (req: NextRequest) => {
   const session = await auth();
   if (!session?.user) return apiError(new Error("Unauthorized"), 401);
+  if (isSpringApiEnabled()) {
+    const url = new URL(req.url);
+    const spring = await springApiFetch(`/api/v2/delivery-notes${url.search}`, { method: "GET", user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: session.user.roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null } });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
 
   const { searchParams } = new URL(req.url);
   const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
@@ -42,6 +48,10 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   if (!session?.user) return apiError(new Error("Unauthorized"), 401);
 
   const body = await req.json();
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch("/api/v2/delivery-notes", { method: "POST", body: JSON.stringify(body), user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: session.user.roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null } });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   if (!body.houseAWBId) return apiError(new Error("houseAWBId is required"), 400);
   if (!body.recipientName) return apiError(new Error("recipientName is required"), 400);
 
