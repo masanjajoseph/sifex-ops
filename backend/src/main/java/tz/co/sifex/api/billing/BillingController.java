@@ -8,6 +8,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.transaction.annotation.Transactional;
 import tz.co.sifex.api.security.AuthenticatedUser;
+import tz.co.sifex.api.workflow.WorkflowService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import java.util.*;
 
@@ -16,8 +17,9 @@ import java.util.*;
 @ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class BillingController {
     private final NamedParameterJdbcTemplate jdbc;
+    private final WorkflowService workflowService;
     private final BCryptPasswordEncoder bcrypt = new BCryptPasswordEncoder();
-    public BillingController(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }
+    public BillingController(NamedParameterJdbcTemplate jdbc, WorkflowService workflowService) { this.jdbc = jdbc; this.workflowService = workflowService; }
 
     @GetMapping
     public ResponseEntity<?> list(@RequestParam(defaultValue = "1") int page,
@@ -196,7 +198,7 @@ public class BillingController {
         String paymentMethod = s(body.get("paymentMethod"));
         if (paymentMethod == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Payment method is required"));
         String method = paymentMethod.toLowerCase();
-        if (!List.of("cash", "bank", "mobile").contains(method)) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Invalid payment method. Must be 'cash', 'bank', or 'mobile'"));
+        if (!List.of("cash", "bank", "mobile", "lipa_namba").contains(method)) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Invalid payment method. Must be 'cash', 'bank', 'mobile', or 'lipa_namba'"));
 
         double totalAmount = d(existing.get("total_amount"), 0d);
         String currency = s(existing.get("currency"), "USD");
@@ -247,6 +249,14 @@ public class BillingController {
                         insert into tracking_events (id, entity_type, entity_id, event_type, status, title, user_id, created_at)
                         values (:id::uuid,'HouseAWB',:entityId,'AWAITING_DELIVERY','AWAITING_DELIVERY','Payment complete - awaiting delivery assignment',:userId::uuid,now())
                         """, new MapSqlParameterSource().addValue("id", UUID.randomUUID().toString()).addValue("entityId", houseAWBId).addValue("userId", user.userId()));
+            }
+        }
+
+        String masterAWBId = s(existing.get("master_awb_id"));
+        if ("PAID".equals(newStatus) && masterAWBId != null) {
+            List<Map<String, Object>> mawb = jdbc.queryForList("select workflow_status from master_awbs where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", masterAWBId));
+            if (!mawb.isEmpty() && "WAITING_PAYMENT".equals(String.valueOf(mawb.get(0).get("workflow_status")))) {
+                workflowService.execute("MasterAWB", masterAWBId, "RECEIVE_PAYMENT", user, Map.of("billingRecordId", id, "paymentMethod", method.toUpperCase()));
             }
         }
 

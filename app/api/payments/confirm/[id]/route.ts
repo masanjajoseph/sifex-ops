@@ -6,6 +6,7 @@ import { hasPermission } from "@/lib/permissions";
 import { syncWorkflowStage } from "@/features/cargo/workflows/workflow-stage.workflow";
 import { workflowEngine } from "@/lib/workflow-engine";
 import { WorkflowModule } from "@/lib/workflow-engine/types";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,15 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
   const validManualMethods = ["LIPA_NAMBA", "BANK", "CASH"];
   if (!validManualMethods.includes(paymentMethod)) {
     return apiError(new Error("Invalid manual payment method"), 400);
+  }
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing/${id}/pay`, {
+      method: "POST",
+      body: JSON.stringify({ status: "paid", paymentMethod, reference }),
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
   }
 
   const record = await prisma.billingRecord.findUnique({ where: { id, deletedAt: null } });
