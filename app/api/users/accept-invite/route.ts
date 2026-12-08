@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { acceptInvitation } from "@/services/invitation";
 import { apiError } from "@/features/auth/permissions.service";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export async function POST(request: NextRequest) {
+  if (isSpringApiEnabled()) {
+    const body = await request.json();
+    const spring = await springApiFetch(`/api/v2/users/accept-invite`, { method: "POST", body: JSON.stringify(body) });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   try {
     const body = await request.json();
     const { token, password } = body;

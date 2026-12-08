@@ -21,6 +21,7 @@ public class SecurityConfiguration {
                 .sessionManagement((session) -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests((authorize) -> authorize
                         .requestMatchers(HttpMethod.POST, "/api/v2/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v2/users/accept-invite").permitAll()
                         .requestMatchers("/api/v2/health", "/api/v2/version", "/actuator/health", "/actuator/info").permitAll()
                         .requestMatchers("/api/v2/**").authenticated()
                         .anyRequest().denyAll())
