@@ -97,13 +97,22 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
   }
 
   const { id } = await params;
+  const body = await req.json();
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: (session.user as any).permissions || [], roles: (session.user as any).roles || [], departmentId: (session.user as any).departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   const existing = await prisma.billingRecord.findUnique({ where: { id, deletedAt: null } });
 
   if (!existing) {
     return apiError(new NotFoundError("Billing record"));
   }
-
-  const body = await req.json();
 
   if (body.status) {
     const updateData: Record<string, unknown> = { status: body.status };
@@ -218,13 +227,23 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
   }
 
   const { id } = await params;
+  const body = await req.json();
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing/${id}/pay`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: (session.user as any).permissions || [], roles: (session.user as any).roles || [], departmentId: (session.user as any).departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   const existing = await prisma.billingRecord.findUnique({ where: { id, deletedAt: null } });
 
   if (!existing) {
     return apiError(new NotFoundError("Billing record"));
   }
 
-  const body = await req.json();
   const { status, paymentMethod, reference } = body;
   const validStatuses = ["paid", "credited"];
   if (!validStatuses.includes(status)) {

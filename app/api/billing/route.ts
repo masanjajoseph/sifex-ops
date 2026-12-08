@@ -72,6 +72,15 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
 
   const body = await req.json();
 
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: (session.user as any).permissions || [], roles: (session.user as any).roles || [], departmentId: (session.user as any).departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   const result = await billingService.generateInvoice({
     houseAWBId: body.houseAWBId,
     
