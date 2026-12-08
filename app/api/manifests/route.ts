@@ -4,6 +4,7 @@ import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { hasPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { manifestRepository } from "@/features/cargo/repositories/manifest.repository";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,11 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const session = await auth();
   if (!session?.user) {
     return apiError(new Error("Unauthorized"), 401);
+  }
+  if (isSpringApiEnabled()) {
+    const url = new URL(req.url);
+    const spring = await springApiFetch(`/api/v2/manifests${url.search}`, { method: "GET", user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null } });
+    return NextResponse.json(spring.data, { status: spring.status });
   }
 
   const { searchParams } = new URL(req.url);
