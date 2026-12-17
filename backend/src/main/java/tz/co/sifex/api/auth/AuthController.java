@@ -1,17 +1,16 @@
 package tz.co.sifex.api.auth;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import tz.co.sifex.api.security.AuthenticatedUser;
 import tz.co.sifex.api.system.ApiResponse;
 
+import java.util.HashMap;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v2/auth")
-@ConditionalOnBean(name = "namedParameterJdbcTemplate")
 public class AuthController {
     private final AuthService authService;
 
@@ -33,13 +32,14 @@ public class AuthController {
         if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser user)) {
             return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
         }
-        return ResponseEntity.ok(ApiResponse.ok(Map.of(
-                "userId", user.userId(),
-                "email", user.email(),
-                "roles", user.roles(),
-                "permissions", user.permissions(),
-                "departmentId", user.departmentId(),
-                "branchId", user.branchId()
-        )));
+        Map<String, Object> me = new HashMap<>();
+        me.put("userId", user.userId());
+        me.put("email", user.email());
+        me.put("roles", user.roles());
+        me.put("permissions", user.permissions());
+        me.put("departmentId", user.departmentId());
+        me.put("branchId", user.branchId());
+        me.put("stationId", user.stationId());
+        return ResponseEntity.ok(ApiResponse.ok(me));
     }
 }

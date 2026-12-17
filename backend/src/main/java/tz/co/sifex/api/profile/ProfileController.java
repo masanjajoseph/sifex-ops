@@ -1,6 +1,5 @@
 package tz.co.sifex.api.profile;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -17,7 +16,6 @@ import java.util.*;
 /** Security-sensitive self-service profile operations. */
 @RestController
 @RequestMapping("/api/v2/user")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class ProfileController {
     private final NamedParameterJdbcTemplate jdbc;
     private final EmailService email;

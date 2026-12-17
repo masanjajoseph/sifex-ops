@@ -1,6 +1,5 @@
 package tz.co.sifex.api.operations;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -14,7 +13,6 @@ import java.util.*;
 
 /** Operational lookup and creation endpoints migrated from Next API routes. */
 @RestController
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class OperationalReferenceController {
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -63,7 +61,7 @@ public class OperationalReferenceController {
     public ResponseEntity<?> createFlight(@RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser actor = principal(authentication);
         if (actor == null) return unauthorized();
-        if (!actor.hasPermission("cargo:flight:create")) return forbidden();
+        if (!actor.hasPermission("flights.create") && !actor.hasPermission("flights.schedule") && !actor.hasPermission("cargo:flight:create")) return forbidden();
         for (String field : List.of("airlineId", "flightNumber", "originStationId", "destinationStationId", "departureTime", "arrivalTime"))
             if (str(body.get(field)) == null) return bad(field + " is required");
         String id = UUID.randomUUID().toString();
@@ -92,7 +90,7 @@ public class OperationalReferenceController {
         if (isActive != null) { where.append(" and r.is_active = :active "); p.addValue("active", Boolean.parseBoolean(isActive)); }
         Integer total = jdbc.queryForObject("select count(*) from riders r" + where, p, Integer.class);
         List<Map<String, Object>> items = jdbc.queryForList("""
-                select r.id::text as id, r.user_id::text as "userId", r.vehicle_type as "vehicleType", r.vehicle_reg as "vehicleReg",
+                select r.id::text as id, r.user_id::text as "userId", r."vehicleType" as "vehicleType", r.vehicle_reg as "vehicleReg",
                        r.phone, r.is_active as "isActive", r.created_at as "createdAt", r.updated_at as "updatedAt",
                        jsonb_build_object('id', u.id::text, 'email', u.email, 'firstName', u.first_name, 'lastName', u.last_name,
                          'phone', u.phone, 'avatar', u.avatar) as user
@@ -110,12 +108,12 @@ public class OperationalReferenceController {
         if (userId == null) return bad("userId is required");
         String id = UUID.randomUUID().toString();
         jdbc.update("""
-                insert into riders (id, user_id, vehicle_type, vehicle_reg, phone, is_active, created_at, updated_at)
+                insert into riders (id, user_id, "vehicleType", vehicle_reg, phone, is_active, created_at, updated_at)
                 values (:id::uuid, :userId::uuid, :vehicleType, :vehicleReg, :phone, :isActive, now(), now())
                 """, new MapSqlParameterSource().addValue("id", id).addValue("userId", userId)
                 .addValue("vehicleType", strOr(body.get("vehicleType"), "BIKE")).addValue("vehicleReg", str(body.get("vehicleReg")))
                 .addValue("phone", str(body.get("phone"))).addValue("isActive", !Boolean.FALSE.equals(body.get("isActive"))));
-        List<Map<String, Object>> created = jdbc.queryForList("select id::text as id, user_id::text as \"userId\", vehicle_type as \"vehicleType\", vehicle_reg as \"vehicleReg\", phone, is_active as \"isActive\" from riders where id=:id::uuid", new MapSqlParameterSource("id", id));
+        List<Map<String, Object>> created = jdbc.queryForList("select id::text as id, user_id::text as \"userId\", \"vehicleType\" as \"vehicleType\", vehicle_reg as \"vehicleReg\", phone, is_active as \"isActive\" from riders where id=:id::uuid", new MapSqlParameterSource("id", id));
         return ResponseEntity.status(201).body(Map.of("success", true, "data", created.get(0)));
     }
 

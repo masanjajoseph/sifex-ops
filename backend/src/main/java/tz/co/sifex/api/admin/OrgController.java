@@ -1,6 +1,5 @@
 package tz.co.sifex.api.admin;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -15,7 +14,6 @@ import java.util.*;
 
 /** Departments and positions administration (legacy /api/departments, /api/positions). */
 @RestController
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class OrgController {
     private final NamedParameterJdbcTemplate jdbc;
     private final AuditService audit;

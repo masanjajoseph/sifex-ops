@@ -1,6 +1,5 @@
 package tz.co.sifex.api.delivery;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -14,7 +13,6 @@ import java.util.*;
 
 /** Legacy delivery assignments and delivery-proof records. Shipment and task status changes remain WorkflowService actions. */
 @RestController
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class DeliveryRecordsController {
     private final NamedParameterJdbcTemplate jdbc;
     private final AuditService audit;

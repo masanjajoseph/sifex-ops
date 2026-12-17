@@ -208,9 +208,10 @@ export class WorkflowEngine {
         // already exists we only stamp it onto the MAWB; never create a duplicate.
         const existingManifest = await tx.manifest.findFirst({
           where: { masterAWBIds: { has: entityId }, status: { notIn: ["CLOSED", "CANCELLED"] } },
-          select: { manifestNumber: true },
+          select: { id: true, manifestNumber: true },
         });
 
+        let manifestId = existingManifest?.id;
         let manifestNumber = existingManifest?.manifestNumber;
 
         if (!manifestNumber) {
@@ -220,7 +221,7 @@ export class WorkflowEngine {
 
           manifestNumber = `MFT-${String(manifestCount + 1).padStart(6, '0')}`;
 
-          await tx.manifest.create({
+          const created = await tx.manifest.create({
             data: {
               flightId,
               manifestNumber,
@@ -232,12 +233,15 @@ export class WorkflowEngine {
               masterAWBIds: [entityId],
               createdAt: new Date(),
             },
+            select: { id: true },
           });
+          manifestId = created.id;
         }
 
         await tx.masterAWB.update({
           where: { id: entityId },
           data: {
+            manifestId: manifestId ?? null,
             manifestNumber,
             manifestedAt: new Date(),
           },
@@ -247,7 +251,7 @@ export class WorkflowEngine {
       if (action === "ASSIGN_HAWB" && entityType === "MasterAWB") {
         const houseAWBIds = context.relatedHaWbIds ?? [];
         if (houseAWBIds.length === 0) {
-          throw new AppError("Select at least one House AWB to assign.", 400, "VALIDATION_ERROR");
+          throw new AppError("Select at least one House AWB to load.", 400, "VALIDATION_ERROR");
         }
 
         // Attach and transition the selected HAWBs in the same transaction as

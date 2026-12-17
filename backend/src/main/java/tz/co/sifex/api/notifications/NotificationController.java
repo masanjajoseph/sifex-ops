@@ -1,6 +1,5 @@
 package tz.co.sifex.api.notifications;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -17,7 +16,6 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v2/notifications")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class NotificationController {
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper objectMapper;

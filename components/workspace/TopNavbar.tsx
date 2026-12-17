@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
   Bell,
@@ -9,14 +10,40 @@ import {
   LogOut,
   Settings,
   User,
+  Loader2,
+  X,
 } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
+interface SearchResult {
+  id: string;
+  entityType: string;
+  entityId: string;
+  entityNumber: string;
+  label: string;
+  description?: string | null;
+  status?: string | null;
+  url: string;
+}
+
+const RESULT_LIMIT = 8;
+const CACHE_LIMIT = 50;
+
 export function TopNavbar() {
+  const router = useRouter();
   const { data: session } = useSession();
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const requestRef = useRef<AbortController | null>(null);
+  const cacheRef = useRef(new Map<string, SearchResult[]>());
 
   const initials = session?.user?.name
     ?.split(" ")
@@ -25,30 +52,179 @@ export function TopNavbar() {
     .toUpperCase()
     .slice(0, 2) ?? "??";
 
+  // Real-time search: debounced, cancellable and cached per query.
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setResults([]);
+      setSearchOpen(false);
+      setSearching(false);
+      return;
+    }
+
+    const key = trimmed.toLowerCase();
+    const cached = cacheRef.current.get(key);
+    if (cached) {
+      setResults(cached);
+      setSearchOpen(true);
+      setSearching(false);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      requestRef.current?.abort();
+      const controller = new AbortController();
+      requestRef.current = controller;
+      setSearching(true);
+
+      try {
+        const params = new URLSearchParams({ q: trimmed, limit: String(RESULT_LIMIT) });
+        const res = await fetch(`/api/search?${params}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error("Search failed");
+        const json = await res.json();
+        const rows: SearchResult[] = Array.isArray(json.results) ? json.results : [];
+
+        const cache = cacheRef.current;
+        cache.set(key, rows);
+        if (cache.size > CACHE_LIMIT) {
+          const oldest = cache.keys().next().value;
+          if (oldest) cache.delete(oldest);
+        }
+
+        if (!controller.signal.aborted) {
+          setResults(rows);
+          setSearchOpen(true);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setResults([]);
+          setSearchOpen(true);
+        }
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
+      }
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    return () => requestRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    const onMouseDown = (event: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        inputRef.current?.focus();
+        setSearchOpen(true);
+      }
+      if (event.key === "Escape") setSearchOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const openResult = (result: SearchResult) => {
+    setSearchOpen(false);
+    inputRef.current?.blur();
+    router.push(result.url);
+  };
+
   return (
     <header className="h-14 flex items-center gap-3 px-4 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shrink-0 z-30">
-      {/* Logo */}
       <Logo href="/workspace" size="md" container />
 
-      {/* Search bar */}
-      <div className="flex-1 max-w-md mx-4 hidden md:block">
+      <div ref={searchBoxRef} className="relative flex-1 max-w-md mx-4 hidden sm:block">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
           <input
+            ref={inputRef}
             type="search"
+            value={query}
             placeholder="Search shipments, customers…"
-            className="w-full pl-9 pr-4 py-1.5 text-sm rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="w-full pl-9 pr-16 py-1.5 text-sm rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => { if (query.trim().length >= 2) setSearchOpen(true); }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && results.length > 0) {
+                e.preventDefault();
+                openResult(results[0]);
+              }
+            }}
+            aria-label="Search shipments, customers and shipments"
           />
-          <kbd className="absolute right-3 top-1/2 -translate-y-1/2 hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 text-xs text-gray-400 border border-gray-200 dark:border-gray-700 rounded">
-            ⌘K
-          </kbd>
+          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+            {searching && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}
+            {query && (
+              <button
+                type="button"
+                onClick={() => { setQuery(""); inputRef.current?.focus(); }}
+                className="p-0.5 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                aria-label="Clear search"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {!query && (
+              <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 text-xs text-gray-400 border border-gray-200 dark:border-gray-700 rounded">
+                ⌘K
+              </kbd>
+            )}
+          </div>
         </div>
+
+        {searchOpen && query.trim().length >= 2 && (
+          <div className="absolute left-0 right-0 top-full mt-2 max-h-80 overflow-y-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-lg z-50">
+            {results.length === 0 ? (
+              <p className="px-4 py-5 text-center text-sm text-gray-500 dark:text-gray-400">
+                {searching ? "Searching…" : "No matching records found"}
+              </p>
+            ) : (
+              <div className="divide-y divide-gray-100 dark:divide-gray-800">
+                {results.map((result) => (
+                  <button
+                    key={`${result.entityType}-${result.id}`}
+                    type="button"
+                    onClick={() => openResult(result)}
+                    className="w-full px-4 py-2.5 text-left hover:bg-gray-50 dark:hover:bg-gray-800/60"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="truncate text-sm font-medium text-gray-900 dark:text-white">
+                        {result.label}
+                      </p>
+                      <span className="shrink-0 text-[10px] uppercase tracking-wide text-gray-400">
+                        {result.entityType}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">
+                      {result.entityNumber}
+                      {result.description ? ` · ${result.description}` : ""}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="ml-auto flex items-center gap-2">
         <ThemeToggle />
 
-        {/* Notifications */}
         <div className="relative">
           <button
             onClick={() => { setNotifOpen(!notifOpen); setProfileOpen(false); }}
@@ -68,7 +244,6 @@ export function TopNavbar() {
           )}
         </div>
 
-        {/* Profile dropdown */}
         <div className="relative">
           <button
             onClick={() => { setProfileOpen(!profileOpen); setNotifOpen(false); }}

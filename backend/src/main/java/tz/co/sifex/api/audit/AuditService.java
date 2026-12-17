@@ -1,6 +1,5 @@
 package tz.co.sifex.api.audit;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -14,7 +13,6 @@ import java.util.UUID;
  * Workflow transitions are audited by WorkflowService itself.
  */
 @Service
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class AuditService {
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper objectMapper;

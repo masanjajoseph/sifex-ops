@@ -44,6 +44,7 @@ interface OutboxSchema extends DBSchema {
 const DB_NAME = "sifex-outbox";
 const DB_VERSION = 1;
 const OUTBOX_EVENT = "sifex:outbox-changed";
+export const OUTBOX_SYNCED_EVENT = "sifex:outbox-synced";
 const STALE_SYNCING_MS = 2 * 60 * 1000;
 
 /**
@@ -354,6 +355,9 @@ async function runFlush(): Promise<FlushResult> {
   }
 
   notifyOutboxChanged();
+  if (result.synced > 0 && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(OUTBOX_SYNCED_EVENT, { detail: result }));
+  }
   return result;
 }
 

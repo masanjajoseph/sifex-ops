@@ -64,7 +64,7 @@ function generateDeepLink(entityType: string, entityId: string): string {
     Customer: `/workspace/customers/${entityId}`,
     Document: `/workspace/documents/${entityId}`,
     Flight: `/workspace/flights/${entityId}`,
-    Manifest: `/workspace/manifests/${entityId}`,
+    Manifest: `/workspace/export`,
     Escalation: `/workspace/settings`,
     Assignment: `/workspace/delivery`,
   };

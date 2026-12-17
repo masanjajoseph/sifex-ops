@@ -143,11 +143,11 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return NextResponse.json(spring.data, { status: spring.status });
   }
 
-  // --- Special handling for ASSIGN_HAWB (bulk attach existing HAWBs) ---
+  // --- Special handling for ASSIGN_HAWB (load accepted HAWBs into a MAWB) ---
   if (action === "ASSIGN_HAWB" && entityType === "MasterAWB") {
     const hawbIds = Array.isArray(metadata?.hawbIds) ? (metadata.hawbIds as string[]) : [];
     if (hawbIds.length === 0) {
-      return apiError(new AppError("Select at least one House AWB to assign.", 400, "VALIDATION_ERROR"));
+      return apiError(new AppError("Select at least one accepted House AWB to load.", 400, "VALIDATION_ERROR"));
     }
 
     const hawbs = await prisma.houseAWB.findMany({
@@ -173,9 +173,9 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
       userId: session.user.id!,
       departmentId: session.user.departmentId || undefined,
       userPermissions: session.user.permissions?.length ? session.user.permissions : undefined,
-      hawbToStatus: "ASSIGNED",
+      hawbToStatus: "LOADED",
       relatedHaWbIds: hawbs.map(h => h.id),
-      metadata: { action, assignedHawbCount: hawbs.length, ...(metadata || {}) },
+      metadata: { action, loadedHawbCount: hawbs.length, ...(metadata || {}) },
     };
 
     Object.defineProperty(context, "action", { value: action, enumerable: true });
@@ -226,10 +226,10 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiSuccess(result);
   }
 
-  // --- Special handling for GENERATE_MANIFEST ---
+  // --- Special handling for GENERATE_MANIFEST (marks every HAWB manifested) ---
   if (action === "GENERATE_MANIFEST" && entityType === "MasterAWB") {
-    if (!["ASSIGNED", "LOADED", "MAWB_ASSIGNED"].includes(currentStatus!)) {
-      return apiError(new AppError("Assign House AWBs to this Master AWB before generating a manifest.", 400, "VALIDATION_ERROR"));
+    if (!["LOADED", "MAWB_ASSIGNED"].includes(currentStatus!)) {
+      return apiError(new AppError("Load all House AWBs before manifesting this shipment.", 400, "VALIDATION_ERROR"));
     }
 
     const allHawbs = await prisma.houseAWB.findMany({
@@ -238,13 +238,13 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     });
 
     if (allHawbs.length === 0) {
-      return apiError(new AppError("No House AWBs attached. Assign House AWBs before generating Manifest.", 400, "VALIDATION_ERROR"));
+      return apiError(new AppError("No House AWBs attached. Load House AWBs before manifesting.", 400, "VALIDATION_ERROR"));
     }
 
-    const readyStatuses = ["ASSIGNED", "READY_FOR_MANIFEST", "MANIFESTED", "LOADED"];
+    const readyStatuses = ["LOADED", "MANIFESTED", "READY_FOR_MANIFEST"];
     const notReady = allHawbs.filter(h => !readyStatuses.includes(h.workflowStatus));
     if (notReady.length > 0) {
-      return apiError(new AppError("Assign all House AWBs before generating Manifest.", 400, "VALIDATION_ERROR"));
+      return apiError(new AppError("Load all House AWBs before manifesting this shipment.", 400, "VALIDATION_ERROR"));
     }
 
     const flightId = await resolveFlightId(entityId, metadata);
@@ -270,13 +270,13 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiSuccess(result);
   }
 
-  // --- Departure guard: manifest and loading may happen in either order ---
+  // --- Departure guard: shipment must be manifested before departure ---
   if (action === "DEPART_FLIGHT" && entityType === "MasterAWB") {
-    if (currentStatus === "MANIFESTED" && record.cargoStatus !== "LOADED") {
-      return apiError(new AppError("Complete loading before the flight can depart.", 400, "VALIDATION_ERROR"));
+    if (!["MANIFESTED", "MANIFEST_CREATED", "FLIGHT_ASSIGNED"].includes(currentStatus!)) {
+      return apiError(new AppError("Manifest all House AWBs before the shipment can depart.", 400, "VALIDATION_ERROR"));
     }
-    if (currentStatus === "LOADED" && !record.manifestNumber) {
-      return apiError(new AppError("Generate the manifest before the flight can depart.", 400, "VALIDATION_ERROR"));
+    if (!record.manifestNumber) {
+      return apiError(new AppError("Manifest this shipment before it can depart.", 400, "VALIDATION_ERROR"));
     }
   }
 

@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { OtpInput } from '@/components/ui/OtpInput';
 import { PinInput } from '@/components/ui/PinInput';
 import { ImageUpload } from '@/components/ui/ImageUpload';
+import { SignatureUpload } from '@/components/ui/SignatureUpload';
 
 interface SignatureData {
   signatureImage: string | null;
@@ -167,7 +168,7 @@ export default function ProfilePage() {
 
   const handleVerifyOtp = async () => {
     if (otpCode.length < 6) { showMsg('error', 'Enter the 6-digit code'); return; }
-    if (pin.length < 4) { showMsg('error', 'PIN must be 4-10 digits'); return; }
+    if (!/^\d{4}$/.test(pin)) { showMsg('error', 'PIN must be exactly 4 digits'); return; }
     if (pin !== pinConfirm) { showMsg('error', 'PINs do not match'); return; }
     setOtpStage('verifying');
     try {
@@ -187,7 +188,7 @@ export default function ProfilePage() {
   };
 
   const handleSetPinDirect = async () => {
-    if (!/^\d{4,10}$/.test(pin)) { showMsg('error', 'PIN must be 4-10 digits'); return; }
+    if (!/^\d{4}$/.test(pin)) { showMsg('error', 'PIN must be exactly 4 digits'); return; }
     if (pin !== pinConfirm) { showMsg('error', 'PINs do not match'); return; }
     setSaving('pin');
     try {
@@ -331,7 +332,7 @@ export default function ProfilePage() {
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Signature Image</h3>
           </div>
           <p className="mb-4 text-xs text-gray-500">Upload your handwritten signature. It appears on invoices you sign.</p>
-          <ImageUpload
+          <SignatureUpload
             value={sigData?.signatureImage || ''}
             onChange={async (url) => {
               const res = await fetch('/api/user/signature', {
@@ -341,11 +342,9 @@ export default function ProfilePage() {
               });
               const j = await res.json();
               if (j.success) { setSigData(prev => prev ? { ...prev, signatureImage: url } : null); showMsg('success', 'Signature saved'); }
-              else showMsg('error', j.error || 'Failed');
+              else showMsg('error', j.error || 'Failed to save signature');
             }}
-            aspectRatio="free"
-            maxSizeMB={2}
-            folder="signatures"
+            maxSizeMB={1}
             placeholder="Upload Signature"
           />
         </div>
@@ -414,17 +413,17 @@ export default function ProfilePage() {
               <PinInput
                 value={pin}
                 onChange={setPin}
-                length={5}
+                length={4}
                 label="PIN"
               />
               <PinInput
                 value={pinConfirm}
                 onChange={setPinConfirm}
-                length={5}
+                length={4}
                 label="Confirm PIN"
               />
               <Button size="sm" className="w-full" onClick={handleSetPinDirect}
-                disabled={saving === 'pin' || !/^\d{4,10}$/.test(pin) || pin !== pinConfirm}>
+                disabled={saving === 'pin' || !/^\d{4}$/.test(pin) || pin !== pinConfirm}>
                 {saving === 'pin' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
                 {saving === 'pin' ? 'Saving...' : 'Set PIN'}
               </Button>
@@ -465,13 +464,13 @@ export default function ProfilePage() {
               <PinInput
                 value={pin}
                 onChange={setPin}
-                length={5}
+                length={4}
                 label="New PIN"
               />
               <PinInput
                 value={pinConfirm}
                 onChange={setPinConfirm}
-                length={5}
+                length={4}
                 label="Confirm PIN"
               />
 
@@ -481,7 +480,7 @@ export default function ProfilePage() {
                   Cancel
                 </Button>
                 <Button size="sm" className="flex-1" onClick={handleVerifyOtp}
-                  disabled={otpStage === 'verifying' || otpCode.length < 6 || !/^\d{4,10}$/.test(pin) || pin !== pinConfirm}>
+                  disabled={otpStage === 'verifying' || otpCode.length < 6 || !/^\d{4}$/.test(pin) || pin !== pinConfirm}>
                   {otpStage === 'verifying' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
                   {otpStage === 'verifying' ? 'Verifying...' : 'Verify & Save'}
                 </Button>

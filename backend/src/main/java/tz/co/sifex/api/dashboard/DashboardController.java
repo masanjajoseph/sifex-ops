@@ -1,6 +1,5 @@
 package tz.co.sifex.api.dashboard;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -21,7 +20,6 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v2/dashboard")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class DashboardController {
     private final NamedParameterJdbcTemplate jdbc;
 

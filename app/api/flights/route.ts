@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
-import { hasPermission } from "@/lib/permissions";
+import { hasAnyPermission, isAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
@@ -58,7 +58,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiError(new Error("Unauthorized"), 401);
   }
 
-  if (!hasPermission(session, "cargo:flight:create")) {
+  const canCreateFlight = hasAnyPermission(session, ["flights.create", "flights.schedule", "cargo:flight:create"]) || isAdmin(session);
+  if (!canCreateFlight) {
     return apiError(new Error("Forbidden"), 403);
   }
 

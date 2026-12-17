@@ -1,6 +1,5 @@
 package tz.co.sifex.api.operations;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -15,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class OperationsController {
     private final NamedParameterJdbcTemplate jdbc;
 

@@ -1,6 +1,5 @@
 package tz.co.sifex.api.delivery;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -15,7 +14,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/v2/delivery-tasks")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class DeliveryTaskController {
     private final NamedParameterJdbcTemplate jdbc;
     private final WorkflowService workflowService;

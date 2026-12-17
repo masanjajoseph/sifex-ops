@@ -55,7 +55,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
     where: { departureTime: { gte: new Date(), lte: new Date(new Date().setHours(23, 59, 59, 999)) }, deletedAt: null },
   });
 
-  // Simplified export pipeline counters (ACCEPTED → ASSIGNED → MANIFESTED → LOADED → DEPARTED → IN TRANSIT)
+  // Simplified export pipeline counters (ACCEPTED → LOADED → MANIFESTED → DEPARTED → IN TRANSIT)
   const pipelineCounts = await prisma.masterAWB.groupBy({
     by: ["workflowStatus"],
     where: { deletedAt: null, workflowStage: WorkflowStage.EXPORT },

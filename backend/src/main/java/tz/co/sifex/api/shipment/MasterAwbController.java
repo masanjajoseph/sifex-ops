@@ -1,6 +1,5 @@
 package tz.co.sifex.api.shipment;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -12,12 +11,51 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/v2/master-awbs")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class MasterAwbController {
     private final NamedParameterJdbcTemplate jdbc;
 
     public MasterAwbController(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    private Object json(Object value) {
+        if (value == null) return null;
+        try {
+            if ("org.postgresql.util.PGobject".equals(value.getClass().getName())) {
+                Object v = value.getClass().getMethod("getValue").invoke(value);
+                if (v == null) return null;
+                String str = String.valueOf(v);
+                if (str.isBlank()) return null;
+                return parseJsonString(str);
+            }
+        } catch (Exception ignored) {}
+        if (value instanceof String str) {
+            String t = str.trim();
+            if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
+                return parseJsonString(str);
+            }
+        }
+        return value;
+    }
+    private Object parseJsonString(String v) {
+        try {
+            Class<?> omClass = Class.forName("tools.jackson.databind.ObjectMapper");
+            Object om = omClass.getDeclaredConstructor().newInstance();
+            return omClass.getMethod("readValue", String.class, Class.class).invoke(om, v, Object.class);
+        } catch (Exception e) {
+            try {
+                Class<?> omClass = Class.forName("com.fasterxml.jackson.databind.ObjectMapper");
+                Object om = omClass.getDeclaredConstructor().newInstance();
+                return omClass.getMethod("readValue", String.class, Class.class).invoke(om, v, Object.class);
+            } catch (Exception e2) { return v; }
+        }
+    }
+    private void normalizeJson(Map<String, Object> row, String... keys) {
+        if (row == null) return;
+        for (String key : keys) { if (row.containsKey(key)) row.put(key, json(row.get(key))); }
+    }
+    private void normalizeMasterAwb(Map<String, Object> row) {
+        normalizeJson(row, "originStation", "destinationStation", "currentStation", "houseAWBs", "billingRecords");
     }
 
     @GetMapping("/{id}")
@@ -57,7 +95,9 @@ public class MasterAwbController {
                 where m.id = :id::uuid and m.deleted_at is null
                 """, params);
         if (items.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Master AWB not found"));
-        return ResponseEntity.ok(Map.of("success", true, "data", items.get(0)));
+        Map<String, Object> row = new LinkedHashMap<>(items.get(0));
+        normalizeMasterAwb(row);
+        return ResponseEntity.ok(Map.of("success", true, "data", row));
     }
 
     @PostMapping
@@ -266,6 +306,8 @@ public class MasterAwbController {
         meta.put("limit", limit);
         meta.put("total", totalCount);
         meta.put("totalPages", (int) Math.ceil(totalCount / (double) limit));
-        return ResponseEntity.ok(Map.of("success", true, "data", items, "meta", meta));
+        List<Map<String, Object>> normalized = new ArrayList<>();
+        for (Map<String, Object> item : items) { Map<String, Object> m = new LinkedHashMap<>(item); normalizeMasterAwb(m); normalized.add(m); }
+        return ResponseEntity.ok(Map.of("success", true, "data", normalized, "meta", meta));
     }
 }

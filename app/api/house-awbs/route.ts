@@ -27,6 +27,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "10")));
   const status = searchParams.get("status") || undefined;
+  const workflowStatus = searchParams.get("workflowStatus") || undefined;
   const notStatus = searchParams.get("notStatus") || undefined; // comma-separated
   const masterAWBId = searchParams.get("masterAWBId") || undefined;
   const unassigned = searchParams.get("unassigned") === "true";
@@ -56,6 +57,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   // Standalone HAWBs that have not been attached to a Master AWB yet — these
   // are the only HAWBs offered by the bulk "Assign HAWB" dialog.
   else if (unassigned) where.masterAWBId = null;
+  if (workflowStatus) where.workflowStatus = workflowStatus;
   if (search) {
     where.OR = [
       { houseAWBNumber: { contains: search, mode: "insensitive" } },

@@ -150,24 +150,6 @@ const ENTITY_SEARCH_CONFIG = [
     },
   },
   {
-    entityType: "Manifest",
-    label: "Manifest",
-    urlPrefix: "/workspace/manifests",
-    searchFields: ["manifestNumber"],
-    numberField: "manifestNumber",
-    statusField: "status",
-    customerField: null,
-    customerPhoneField: null,
-    customerEmailField: null,
-    async query(where: any, take: number, skip: number) {
-      return prisma.manifest.findMany({ where, take, skip, orderBy: { createdAt: "desc" }, select: { id: true, manifestNumber: true, status: true, manifestType: true } });
-    },
-    async count(where: any) { return prisma.manifest.count({ where }); },
-    toResult(item: any, query: string): SearchResult {
-      return { id: item.id, entityType: "Manifest", entityId: item.id, entityNumber: item.manifestNumber, label: `Manifest ${item.manifestNumber}`, description: `Type: ${item.manifestType} - ${item.status}`, status: item.status, relevance: computeRelevance(query, item.manifestNumber), url: `/workspace/manifests/${item.id}` };
-    },
-  },
-  {
     entityType: "DeliveryNote",
     label: "Delivery Note",
     urlPrefix: "/workspace/delivery",

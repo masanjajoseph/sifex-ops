@@ -18,11 +18,21 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Sifex Air Cargo | Air Cargo Management",
   description: "Enterprise air cargo courier management platform",
+  applicationName: "Sifex Air Cargo",
   icons: {
     icon: "/logo.png",
     apple: "/logo.png",
   },
   manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Sifex",
+  },
+};
+
+export const viewport = {
+  themeColor: "#111827",
 };
 
 const themeScript = `

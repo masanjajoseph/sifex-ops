@@ -44,7 +44,9 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
     return apiError(new Error("Destination station not found"), 404);
   }
 
-  const newShipmentType = `${destStation.code}_${destStation.name.toUpperCase().replace(/\s+/g, '_')}`;
+  const newShipmentType = destStation.code === "HKG"
+    ? "HKG_HONGKONG"
+    : `${destStation.code}_${destStation.name.toUpperCase().replace(/\s+/g, '_')}`;
 
   const [freightRate] = await prisma.freightRate.findMany({
     where: { shipmentType: newShipmentType as any, isActive: true,  },

@@ -68,6 +68,15 @@ interface TimelineEvent {
   createdAt: string;
 }
 
+interface WorkflowAction {
+  id?: string;
+  label?: string;
+  action: string;
+  icon?: string;
+  variant?: string;
+  requiresPermission?: string;
+}
+
 const statusVariant = (s: string) => {
   switch (s) {
     case 'DELIVERED': case 'POD_SIGNED': case 'RELEASED': return 'success' as const;
@@ -87,65 +96,71 @@ export default function MasterAWBDtailPage() {
   const [shipment, setShipment] = useState<ShipmentDetail | null>(null);
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [isTransitioning, setIsTransitioning] = useState(false);
+  const [activeAction, setActiveAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchDetail = async () => {
-    setIsLoading(true);
+  const [workflowActions, setWorkflowActions] = useState<WorkflowAction[]>([]);
+
+  const fetchDetail = async (silent = false) => {
+    if (!silent) setIsLoading(true);
     setError(null);
     try {
-      const [detailRes, timelineRes] = await Promise.all([
-        fetch(`/api/master-awbs/${params.id}`),
-        fetch(`/api/timeline/MasterAWB/${params.id}`),
+      const [detailRes, timelineRes, workflowRes] = await Promise.all([
+        fetch(`/api/master-awbs/${params.id}`, { cache: 'no-store' }),
+        fetch(`/api/timeline/MasterAWB/${params.id}`, { cache: 'no-store' }),
+        fetch(`/api/workflow?entityType=MasterAWB&entityId=${params.id}`, { cache: 'no-store' }),
       ]);
       const detailJson = await detailRes.json();
       if (detailJson.success) {
         setShipment(detailJson.data);
-      } else {
+      } else if (!silent) {
         setError(detailJson.error || 'Failed to load shipment');
       }
       const timelineJson = await timelineRes.json();
       if (timelineJson.success) {
         setTimeline(timelineJson.data || []);
       }
-    } catch {
-      setError('Failed to load shipment details');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => { fetchDetail(); }, [params.id]);
-
-  const [workflowActions, setWorkflowActions] = useState<string[]>([]);
-
-  const fetchWorkflowActions = async () => {
-    try {
-      const res = await fetch(`/api/workflow?entityType=MasterAWB&entityId=${params.id}`);
-      if (res.ok) {
-        const json = await res.json();
-        setWorkflowActions(json.actions || []);
+      if (workflowRes.ok) {
+        const workflowJson = await workflowRes.json();
+        // Loading HAWBs needs the selection dialog on the export list page.
+        const actions: WorkflowAction[] = (workflowJson.actions || []).filter(
+          (a: WorkflowAction) => a.action !== 'ASSIGN_HAWB',
+        );
+        setWorkflowActions(actions);
       }
-    } catch {}
+    } catch {
+      if (!silent) setError('Failed to load shipment details');
+    } finally {
+      if (!silent) setIsLoading(false);
+    }
   };
 
-  useEffect(() => {
-    if (shipment && !shipment.workflowStage || shipment?.workflowStage === 'EXPORT') {
-      fetchWorkflowActions();
-    }
-  }, [shipment?.id, shipment?.workflowStage]);
+  useEffect(() => { void fetchDetail(); }, [params.id]);
 
-  const handleAction = async (action: string) => {
-    if (!shipment) return;
-    setIsTransitioning(true);
+  const handleAction = async (workflowAction: WorkflowAction) => {
+    if (!shipment || activeAction) return;
+    const action = workflowAction.action;
+    setActiveAction(action);
     try {
       const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId: shipment.id, action });
       if (result.ok) {
-        setWorkflowActions([]);
-        if (!result.queued) await fetchDetail();
+        if (!result.queued) {
+          // Update locally for instant feedback, then silently sync full detail.
+          const nextStatus = result.data?.newStatus || result.data?.status;
+          const nextStage = result.data?.newWorkflowStage || result.data?.workflowStage;
+          if (nextStatus || nextStage) {
+            setShipment((prev) => prev ? ({
+              ...prev,
+              workflowStatus: nextStatus || prev.workflowStatus,
+              workflowStage: nextStage || prev.workflowStage,
+              cargoStatus: nextStatus || prev.cargoStatus,
+            }) : prev);
+          }
+          await fetchDetail(true);
+        }
       }
     } finally {
-      setIsTransitioning(false);
+      setActiveAction(null);
     }
   };
 
@@ -172,7 +187,7 @@ export default function MasterAWBDtailPage() {
           <AlertCircle className="mb-4 h-12 w-12 text-red-400" />
           <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Shipment Not Found</h3>
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{error}</p>
-          <Button className="mt-4" onClick={fetchDetail}>
+          <Button className="mt-4" onClick={() => void fetchDetail(false)}>
             <RefreshCw className="mr-1 h-4 w-4" /> Retry
           </Button>
         </div>
@@ -194,8 +209,8 @@ export default function MasterAWBDtailPage() {
         ]}
         action={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={fetchDetail}>
-              <RefreshCw className="mr-1 h-4 w-4" /> Refresh
+            <Button variant="outline" size="sm" onClick={() => void fetchDetail(true)} disabled={!!activeAction}>
+              <RefreshCw className={`mr-1 h-4 w-4 ${activeAction ? 'animate-spin' : ''}`} /> Refresh
             </Button>
             <Button variant="outline" size="sm" onClick={() => router.push('/workspace/master-awb')}>
               <ArrowLeft className="mr-1 h-4 w-4" /> Back to List
@@ -348,31 +363,44 @@ export default function MasterAWBDtailPage() {
             </div>
           </div>
 
-          {isExportScope && workflowActions.length > 0 && (
+          {isExportScope && (workflowActions.length > 0 || shipment.workflowStatus === 'ACCEPTED') && (
             <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-900">
               <h3 className="mb-3 text-sm font-semibold text-gray-900 dark:text-white">Workflow Actions</h3>
               <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
                 Current: <span className="font-medium text-gray-700 dark:text-gray-300">{shipment.workflowStatus || shipment.cargoStatus?.replace(/_/g, ' ')}</span>
               </p>
               <div className="flex flex-wrap gap-2">
-                {workflowActions.map((action) => (
+                {shipment.workflowStatus === 'ACCEPTED' && (
                   <Button
-                    key={action}
                     size="sm"
-                    variant={action === 'CANCELLED' || action === 'CANCEL_SHIPMENT' ? 'destructive' : 'default'}
-                    onClick={() => handleAction(action)}
-                    disabled={isTransitioning}
+                    variant="outline"
+                    onClick={() => router.push('/workspace/export')}
                   >
-                    {isTransitioning ? (
-                      <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                    ) : action === 'CANCELLED' || action === 'CANCEL_SHIPMENT' ? (
-                      <XCircle className="mr-1 h-3 w-3" />
-                    ) : (
-                      <CheckCircle2 className="mr-1 h-3 w-3" />
-                    )}
-                    {action.replace(/_/g, ' ')}
+                    <Package className="mr-1 h-3 w-3" /> Load HAWBs in Export
                   </Button>
-                ))}
+                )}
+                {workflowActions.map((workflowAction) => {
+                  const action = workflowAction.action;
+                  const isBusy = activeAction === action;
+                  return (
+                    <Button
+                      key={workflowAction.id || action}
+                      size="sm"
+                      variant={action === 'CANCELLED' || action === 'CANCEL_SHIPMENT' ? 'destructive' : 'default'}
+                      onClick={() => handleAction(workflowAction)}
+                      disabled={!!activeAction}
+                    >
+                      {isBusy ? (
+                        <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                      ) : action === 'CANCELLED' || action === 'CANCEL_SHIPMENT' ? (
+                        <XCircle className="mr-1 h-3 w-3" />
+                      ) : (
+                        <CheckCircle2 className="mr-1 h-3 w-3" />
+                      )}
+                      {isBusy ? 'Working…' : (workflowAction.label || action.replace(/_/g, ' '))}
+                    </Button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -474,7 +502,7 @@ function HawbRow({ hawb, onRefresh, canTransfer }: { hawb: ShipmentDetail['house
       const res = await fetch(`/api/house-awbs/${hawb.id}/transfer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ destinationStationId: 'd6d35225-96dc-46fb-b3dc-2a3a0efbad4b' }),
+        body: JSON.stringify({ destinationStationId: '95126ed4-31be-462d-b1d3-64552def424d' }),
       });
       const json = await res.json();
       if (!json.success) { setMoveError(json.error || 'Transfer failed'); return; }

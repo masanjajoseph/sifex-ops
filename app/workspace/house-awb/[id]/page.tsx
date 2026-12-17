@@ -92,7 +92,7 @@ export default function HouseAWBDetailPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          destinationStationId: 'd6d35225-96dc-46fb-b3dc-2a3a0efbad4b',
+          destinationStationId: '95126ed4-31be-462d-b1d3-64552def424d',
         }),
       });
       const json = await res.json();

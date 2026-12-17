@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import {
-  Package, Plane, Warehouse, AlertTriangle, Scan, TrendingUp, DollarSign, Clock, MapPin, Activity, RefreshCw,
+  Package, Plane, Warehouse, Scan, TrendingUp, DollarSign, Clock, MapPin, Activity, RefreshCw,
 } from 'lucide-react';
 import Link from 'next/link';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -14,7 +14,6 @@ interface DashboardData {
   kpi: {
     activeShipments: number;
     warehouseItems: number;
-    customsAlerts: number;
     flightsInTransit: number;
     revenue: number;
     onTimeRate: number;
@@ -27,12 +26,6 @@ interface DashboardData {
     success: boolean;
     createdAt: string;
     userId: string;
-  }>;
-  customsAlerts: Array<{
-    id: string;
-    declarationNumber: string;
-    status: string;
-    createdAt: string;
   }>;
   flights: Array<{
     id: string;
@@ -88,15 +81,6 @@ export default function OverviewPage() {
     return `$${val.toLocaleString()}`;
   };
 
-  const statusColor = (status: string) => {
-    switch (status) {
-      case 'CUSTOMS_HOLD': return 'bg-red-500';
-      case 'CUSTOMS_QUERY': return 'bg-yellow-500';
-      case 'UNDER_REVIEW': return 'bg-blue-500';
-      default: return 'bg-gray-400';
-    }
-  };
-
   const flightStatusClass = (status: string) => {
     switch (status) {
       case 'SCHEDULED': return 'text-green-600 dark:text-green-400';
@@ -139,7 +123,6 @@ export default function OverviewPage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <KpiCard label="Active Shipments" value={data.kpi.activeShipments.toLocaleString()} change={{ value: 0, trend: 'up' as const }} icon={<Package className="h-5 w-5" />} color="blue" />
             <KpiCard label="Warehouse Items" value={data.kpi.warehouseItems.toLocaleString()} change={{ value: 0, trend: 'up' as const }} icon={<Warehouse className="h-5 w-5" />} color="orange" />
-            <KpiCard label="Customs Alerts" value={data.kpi.customsAlerts.toLocaleString()} change={{ value: 0, trend: 'down' as const }} icon={<AlertTriangle className="h-5 w-5" />} color="red" />
             <KpiCard label="Flights in Transit" value={data.kpi.flightsInTransit.toLocaleString()} change={{ value: 0, trend: 'up' as const }} icon={<Plane className="h-5 w-5" />} color="purple" />
             <KpiCard label="Revenue (MTD)" value={formatCurrency(data.kpi.revenue)} change={{ value: 0, trend: 'up' as const }} icon={<DollarSign className="h-5 w-5" />} color="green" />
           </div>
@@ -171,34 +154,6 @@ export default function OverviewPage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
-              <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4 dark:border-gray-800">
-                <h2 className="text-sm font-semibold text-gray-900 dark:text-white">Customs Alerts</h2>
-                <AlertTriangle className="h-4 w-4 text-red-400" />
-              </div>
-              <div className="divide-y divide-gray-100 dark:divide-gray-800">
-                {data.customsAlerts.length === 0 ? (
-                  <div className="px-5 py-8 text-center text-sm text-gray-500">No active customs alerts</div>
-                ) : (
-                  data.customsAlerts.slice(0, 5).map((alert) => (
-                    <div key={alert.id} className="px-5 py-3">
-                      <div className="flex items-start gap-3">
-                        <div className={`mt-1 h-2 w-2 shrink-0 rounded-full ${statusColor(alert.status)}`} />
-                        <div className="flex-1">
-                          <p className="text-sm font-medium text-gray-900 dark:text-white">{alert.declarationNumber}</p>
-                          <p className="text-xs text-gray-500 dark:text-gray-400">{alert.status.replace(/_/g, ' ')}</p>
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-              <div className="border-t border-gray-100 px-5 py-3 dark:border-gray-800">
-                <Link href="/workspace/customs" className="text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400">
-                  View all alerts →
-                </Link>
-              </div>
-            </div>
           </div>
 
           <div className="grid gap-6 lg:grid-cols-3">
@@ -282,7 +237,6 @@ export default function OverviewPage() {
             <OpKpiCard icon={<TrendingUp className="h-5 w-5" />} label="On-Time Delivery" value={`${data.kpi.onTimeRate}%`} color="blue" />
             <OpKpiCard icon={<Package className="h-5 w-5" />} label="Total Shipments" value={data.kpi.totalShipments.toLocaleString()} color="green" />
             <OpKpiCard icon={<Clock className="h-5 w-5" />} label="Active Shipments" value={data.kpi.activeShipments.toLocaleString()} color="purple" />
-            <OpKpiCard icon={<AlertTriangle className="h-5 w-5" />} label="Customs Alerts" value={data.kpi.customsAlerts.toLocaleString()} color="orange" />
           </div>
         </>
       )}

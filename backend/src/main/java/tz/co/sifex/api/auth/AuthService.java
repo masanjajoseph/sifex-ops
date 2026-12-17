@@ -1,6 +1,5 @@
 package tz.co.sifex.api.auth;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -12,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 
 @Service
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class AuthService {
     private final NamedParameterJdbcTemplate jdbc;
     private final JwtService jwtService;

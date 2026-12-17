@@ -1,6 +1,6 @@
 package tz.co.sifex.api.masterdata;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -11,10 +11,13 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/v2/exchange-rates")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class ExchangeRateController {
     private final NamedParameterJdbcTemplate jdbc;
-    public ExchangeRateController(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }
+    private final ObjectMapper objectMapper;
+    public ExchangeRateController(NamedParameterJdbcTemplate jdbc, ObjectMapper objectMapper) {
+        this.jdbc = jdbc;
+        this.objectMapper = objectMapper;
+    }
 
     @GetMapping
     public ResponseEntity<?> latest(Authentication authentication) {
@@ -25,7 +28,7 @@ public class ExchangeRateController {
                 select id::text as id, base_currency as "baseCurrency", rates, source, valid_at as "validAt", created_at as "createdAt"
                 from exchange_rate_snapshots order by valid_at desc limit 1
                 """, new MapSqlParameterSource());
-        return ResponseEntity.ok(Map.of("success", true, "data", rows.isEmpty() ? null : rows.get(0)));
+        return ResponseEntity.ok(Map.of("success", true, "data", rows.isEmpty() ? null : normalize(rows.get(0))));
     }
 
     @PostMapping
@@ -45,7 +48,21 @@ public class ExchangeRateController {
                 .addValue("rates", ratesJson)
                 .addValue("source", body.get("source") == null ? "manual" : String.valueOf(body.get("source"))));
         List<Map<String, Object>> rows = jdbc.queryForList("select id::text as id, base_currency as \"baseCurrency\", rates, source, valid_at as \"validAt\", created_at as \"createdAt\" from exchange_rate_snapshots where id=:id::uuid", new MapSqlParameterSource("id", UUID.fromString(id)));
-        return ResponseEntity.status(201).body(Map.of("success", true, "data", rows.isEmpty() ? Map.of("id", id) : rows.get(0)));
+        return ResponseEntity.status(201).body(Map.of("success", true, "data", rows.isEmpty() ? Map.of("id", id) : normalize(rows.get(0))));
+    }
+
+    private Map<String, Object> normalize(Map<String, Object> row) {
+        Map<String, Object> out = new LinkedHashMap<>(row);
+        Object raw = out.get("rates");
+        if (raw instanceof Map) return out;
+        if (raw == null) { out.put("rates", Map.of()); return out; }
+        String json = String.valueOf(raw);
+        try {
+            out.put("rates", objectMapper.readValue(json, Map.class));
+        } catch (Exception ignored) {
+            out.put("rates", Map.of());
+        }
+        return out;
     }
 
     private String toJson(Map<?, ?> map) {

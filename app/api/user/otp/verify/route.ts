@@ -20,8 +20,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   if (!code || !pin)
     return apiError(new Error("Code and pin are required"), 400);
 
-  if (typeof pin !== "string" || !/^\d{4,10}$/.test(pin))
-    return apiError(new Error("PIN must be 4-10 digits"), 400);
+  if (typeof pin !== "string" || !/^\d{4}$/.test(pin))
+    return apiError(new Error("PIN must be exactly 4 digits"), 400);
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },

@@ -1,6 +1,5 @@
 package tz.co.sifex.api.reports;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -18,7 +17,6 @@ import java.util.*;
 /** Workspace report summary backed directly by operational tables. */
 @RestController
 @RequestMapping("/api/v2/reports")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class ReportController {
     private final NamedParameterJdbcTemplate jdbc;
     public ReportController(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }

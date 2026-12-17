@@ -1,6 +1,5 @@
 package tz.co.sifex.api.admin;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -15,7 +14,6 @@ import java.util.*;
 
 /** Roles and permissions administration (legacy /api/roles, /api/permissions). */
 @RestController
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class RbacController {
     private final NamedParameterJdbcTemplate jdbc;
     private final AuditService audit;

@@ -19,6 +19,7 @@ import { BottomSheet } from '@/components/ui/BottomSheet';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useWorkflowQueueSubscription } from '@/hooks/useRealtimeSubscription';
 import { postWorkflowAction } from '@/lib/pwa/workflow-client';
+import { OUTBOX_SYNCED_EVENT } from '@/lib/pwa/outbox';
 
 interface ImportItem {
   id: string;
@@ -94,6 +95,7 @@ export default function ImportPage() {
   const [reportDescription, setReportDescription] = useState('');
   const [reportPieces, setReportPieces] = useState('');
   const [reportSaving, setReportSaving] = useState(false);
+  const [actionLoading, setActionLoading] = useState<Record<string, string | null>>({});
   const [verifyEntity, setVerifyEntity] = useState<ImportItem | null>(null);
   const [verifyPieces, setVerifyPieces] = useState('');
   const [verifyWeight, setVerifyWeight] = useState('');
@@ -103,8 +105,8 @@ export default function ImportPage() {
   const [verifyError, setVerifyError] = useState('');
   const [verifyProgress, setVerifyProgress] = useState('');
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
+  const fetchData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params = new URLSearchParams({ limit: '100', scope: 'import' });
       if (selectedStatus) params.set('status', selectedStatus);
@@ -112,7 +114,7 @@ export default function ImportPage() {
       const dataRes = await fetch(`/api/master-awbs?${params}`, { cache: 'no-store' });
       if (dataRes.ok) { const j = await dataRes.json(); setData(j.data || []); }
     } catch {} finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [search, selectedStatus]);
 
@@ -120,22 +122,41 @@ export default function ImportPage() {
 
   // Refresh counters when the operator returns to the tab.
   useEffect(() => {
-    const onFocus = () => fetchData();
+    const onFocus = () => { void fetchData(true); };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [fetchData]);
 
-  useWorkflowQueueSubscription('import', fetchData);
+  useWorkflowQueueSubscription('import', () => { void fetchData(true); });
+
+  useEffect(() => {
+    const onSynced = () => { void fetchData(true); };
+    window.addEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+  }, [fetchData]);
 
   const handleAction = async (action: string, entityId: string) => {
+    if (actionLoading[entityId]) return;
+    setActionLoading(prev => ({ ...prev, [entityId]: action }));
     try {
       const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId, action });
       if (!result.ok) {
         window.alert(result.error || 'Action could not be completed');
         return;
       }
-      if (!result.queued) fetchData();
-    } catch {}
+      if (!result.queued) {
+        const nextStatus = result.data?.newStatus || result.data?.status;
+        const nextStage = result.data?.newWorkflowStage || result.data?.workflowStage;
+        if (nextStatus) {
+          setData(prev => prev.map(item => item.id === entityId ? { ...item, workflowStatus: nextStatus, ...(nextStage ? { workflowStage: nextStage } as any : {}) } : item));
+        }
+        void fetchData(true);
+      }
+    } catch {
+      window.alert('Action could not be completed');
+    } finally {
+      setActionLoading(prev => ({ ...prev, [entityId]: null }));
+    }
   };
 
   const handleReportSubmit = async () => {
@@ -159,7 +180,7 @@ export default function ImportPage() {
       setReportEntity(null);
       setReportDescription('');
       setReportPieces('');
-      if (!result.queued) fetchData();
+      if (!result.queued) void fetchData(true);
     } catch {} finally {
       setReportSaving(false);
     }
@@ -246,7 +267,7 @@ export default function ImportPage() {
       }
       setVerifyEntity(null);
       setVerifyProgress('');
-      if (!queuedAny) await fetchData();
+      if (!queuedAny) await fetchData(true);
     } catch {
       setVerifyError('Verification failed. Please try again.');
     } finally {
@@ -258,8 +279,9 @@ export default function ImportPage() {
     const s = item.workflowStatus;
     if (s === 'PRE_ARRIVAL' || s === 'IN_TRANSIT' || s === 'DISPATCHED') return (
       <div className="flex gap-1">
-        <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('CONFIRM_ARRIVAL', item.id)}>
-          <Truck className="mr-1 h-3 w-3" /> Confirm Arrival
+        <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('CONFIRM_ARRIVAL', item.id)}>
+          {actionLoading[item.id] === 'CONFIRM_ARRIVAL' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Truck className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'CONFIRM_ARRIVAL' ? 'Working...' : 'Confirm Arrival'}
         </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => router.push(`/workspace/import/${item.id}`)}>
           View
@@ -268,8 +290,9 @@ export default function ImportPage() {
     );
     if (s === 'ARRIVED') return (
       <div className="flex gap-1">
-        <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('START_CLEARANCE', item.id)}>
-          <FileText className="mr-1 h-3 w-3" /> Start Clearance
+        <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('START_CLEARANCE', item.id)}>
+          {actionLoading[item.id] === 'START_CLEARANCE' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileText className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'START_CLEARANCE' ? 'Working...' : 'Start Clearance'}
         </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => router.push(`/workspace/import/${item.id}`)}>
           Detail
@@ -278,11 +301,13 @@ export default function ImportPage() {
     );
     if (s === 'UNDER_CLEARANCE') return (
       <div className="flex gap-1">
-        <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('RELEASE_CLEARANCE', item.id)}>
-          <CheckCircle className="mr-1 h-3 w-3" /> Release Cargo
+        <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RELEASE_CLEARANCE', item.id)}>
+          {actionLoading[item.id] === 'RELEASE_CLEARANCE' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <CheckCircle className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'RELEASE_CLEARANCE' ? 'Working...' : 'Release Cargo'}
         </Button>
-        <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={() => handleAction('REPORT_HOLD', item.id)}>
-          <XCircle className="mr-1 h-3 w-3" /> Hold
+        <Button size="sm" variant="destructive" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('REPORT_HOLD', item.id)}>
+          {actionLoading[item.id] === 'REPORT_HOLD' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <XCircle className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'REPORT_HOLD' ? 'Working...' : 'Hold'}
         </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => router.push(`/workspace/import/${item.id}`)}>
           Detail
@@ -291,8 +316,9 @@ export default function ImportPage() {
     );
     if (s === 'RELEASED') return (
       <div className="flex gap-1">
-        <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('RECEIVE_INTO_WAREHOUSE', item.id)}>
-          <Warehouse className="mr-1 h-3 w-3" /> Receive Into Warehouse
+        <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECEIVE_INTO_WAREHOUSE', item.id)}>
+          {actionLoading[item.id] === 'RECEIVE_INTO_WAREHOUSE' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Warehouse className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'RECEIVE_INTO_WAREHOUSE' ? 'Working...' : 'Receive Into Warehouse'}
         </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => router.push(`/workspace/import/${item.id}`)}>
           Detail
@@ -322,18 +348,21 @@ export default function ImportPage() {
     if (s === 'TERMINAL_ARRIVED' || s === 'MANIFEST_VERIFIED' || s === 'MAWB_RECEIVED') return (
       <div className="flex gap-1">
         {s === 'TERMINAL_ARRIVED' && (
-          <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('VERIFY_MANIFEST', item.id)}>
-            <FileCheck className="mr-1 h-3 w-3" /> Verify Manifest
+          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('VERIFY_MANIFEST', item.id)}>
+          {actionLoading[item.id] === 'VERIFY_MANIFEST' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileCheck className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'VERIFY_MANIFEST' ? 'Working...' : 'Verify Manifest'}
           </Button>
         )}
         {s === 'MANIFEST_VERIFIED' && (
-          <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('RECEIVE_MAWB', item.id)}>
-            <FileText className="mr-1 h-3 w-3" /> Receive MAWB
+          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECEIVE_MAWB', item.id)}>
+          {actionLoading[item.id] === 'RECEIVE_MAWB' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileText className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'RECEIVE_MAWB' ? 'Working...' : 'Receive MAWB'}
           </Button>
         )}
         {s === 'MAWB_RECEIVED' && (
-          <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('RECEIVE_HAWBS', item.id)}>
-            <Package className="mr-1 h-3 w-3" /> Receive HAWBs
+          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECEIVE_HAWBS', item.id)}>
+          {actionLoading[item.id] === 'RECEIVE_HAWBS' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Package className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'RECEIVE_HAWBS' ? 'Working...' : 'Receive HAWBs'}
           </Button>
         )}
         <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => router.push(`/workspace/import/${item.id}`)}>
@@ -350,17 +379,20 @@ export default function ImportPage() {
         )}
         {s === 'WEIGHT_VERIFIED' && (
           <>
-            <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('COMPLETE_INSPECTION', item.id)}>
-              <CheckCircle className="mr-1 h-3 w-3" /> Complete Inspection
+            <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('COMPLETE_INSPECTION', item.id)}>
+          {actionLoading[item.id] === 'COMPLETE_INSPECTION' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <CheckCircle className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'COMPLETE_INSPECTION' ? 'Working...' : 'Complete Inspection'}
             </Button>
-            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => handleAction('SUBMIT_CUSTOMS', item.id)}>
-              <FileText className="mr-1 h-3 w-3" /> Customs
+            <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('SUBMIT_CUSTOMS', item.id)}>
+          {actionLoading[item.id] === 'SUBMIT_CUSTOMS' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileText className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'SUBMIT_CUSTOMS' ? 'Working...' : 'Customs'}
             </Button>
           </>
         )}
         {s === 'DAMAGE_INSPECTED' && (
-          <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('SUBMIT_CUSTOMS', item.id)}>
-            <FileText className="mr-1 h-3 w-3" /> Submit Customs
+          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('SUBMIT_CUSTOMS', item.id)}>
+          {actionLoading[item.id] === 'SUBMIT_CUSTOMS' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <FileText className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'SUBMIT_CUSTOMS' ? 'Working...' : 'Submit Customs'}
           </Button>
         )}
         {['RECEIVED', 'DOCUMENTS_VERIFIED', 'PIECES_VERIFIED'].includes(s) && (
@@ -381,33 +413,39 @@ export default function ImportPage() {
     if (s === 'CUSTOMS_SUBMITTED' || s === 'CUSTOMS_ASSESSED' || s === 'CUSTOMS_PAID' || s === 'CUSTOMS_INSPECTION' || s === 'CUSTOMS_HOLD') return (
       <div className="flex gap-1">
         {s === 'CUSTOMS_SUBMITTED' && (
-          <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('RECORD_ASSESSMENT', item.id)}>
-            <DollarSign className="mr-1 h-3 w-3" /> Assessment
+          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECORD_ASSESSMENT', item.id)}>
+          {actionLoading[item.id] === 'RECORD_ASSESSMENT' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <DollarSign className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'RECORD_ASSESSMENT' ? 'Working...' : 'Assessment'}
           </Button>
         )}
         {s === 'CUSTOMS_ASSESSED' && (
-          <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('RECORD_DUTY_PAYMENT', item.id)}>
-            <DollarSign className="mr-1 h-3 w-3" /> Record Payment
+          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECORD_DUTY_PAYMENT', item.id)}>
+          {actionLoading[item.id] === 'RECORD_DUTY_PAYMENT' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <DollarSign className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'RECORD_DUTY_PAYMENT' ? 'Working...' : 'Record Payment'}
           </Button>
         )}
         {s === 'CUSTOMS_PAID' && (
-          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => handleAction('SCHEDULE_INSPECTION', item.id)}>
-            <Clock className="mr-1 h-3 w-3" /> Schedule Inspection
+          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('SCHEDULE_INSPECTION', item.id)}>
+          {actionLoading[item.id] === 'SCHEDULE_INSPECTION' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Clock className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'SCHEDULE_INSPECTION' ? 'Working...' : 'Schedule Inspection'}
           </Button>
         )}
         {s === 'CUSTOMS_INSPECTION' && (
           <>
-            <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('CUSTOMS_RELEASED', item.id)}>
-              <CheckCircle className="mr-1 h-3 w-3" /> Release
+            <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('CUSTOMS_RELEASED', item.id)}>
+          {actionLoading[item.id] === 'CUSTOMS_RELEASED' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <CheckCircle className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'CUSTOMS_RELEASED' ? 'Working...' : 'Release'}
             </Button>
-            <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={() => handleAction('REPORT_HOLD', item.id)}>
-              <XCircle className="mr-1 h-3 w-3" /> Hold
+            <Button size="sm" variant="destructive" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('REPORT_HOLD', item.id)}>
+          {actionLoading[item.id] === 'REPORT_HOLD' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <XCircle className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'REPORT_HOLD' ? 'Working...' : 'Hold'}
             </Button>
           </>
         )}
         {s === 'CUSTOMS_HOLD' && (
-          <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('RESOLVE_HOLD', item.id)}>
-            <CheckCircle className="mr-1 h-3 w-3" /> Resolve Hold
+          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RESOLVE_HOLD', item.id)}>
+          {actionLoading[item.id] === 'RESOLVE_HOLD' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <CheckCircle className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'RESOLVE_HOLD' ? 'Working...' : 'Resolve Hold'}
           </Button>
         )}
         <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => router.push(`/workspace/import/${item.id}`)}>
@@ -418,8 +456,9 @@ export default function ImportPage() {
     if (s === 'CUSTOMS_CLEARED' || s === 'WAREHOUSE_RECEIVING') return (
       <div className="flex gap-1">
         {s === 'CUSTOMS_CLEARED' && (
-          <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('RECEIVE_INTO_WAREHOUSE', item.id)}>
-            <Warehouse className="mr-1 h-3 w-3" /> Release to Warehouse
+          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECEIVE_INTO_WAREHOUSE', item.id)}>
+          {actionLoading[item.id] === 'RECEIVE_INTO_WAREHOUSE' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Warehouse className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'RECEIVE_INTO_WAREHOUSE' ? 'Working...' : 'Release to Warehouse'}
           </Button>
         )}
         {s === 'WAREHOUSE_RECEIVING' && (
@@ -434,8 +473,9 @@ export default function ImportPage() {
     );
     if (s === 'EXCEPTION') return (
       <div className="flex gap-1">
-        <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('RESOLVE_EXCEPTION', item.id)}>
-          <CheckCircle className="mr-1 h-3 w-3" /> Resolve
+        <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RESOLVE_EXCEPTION', item.id)}>
+          {actionLoading[item.id] === 'RESOLVE_EXCEPTION' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <CheckCircle className="mr-1 h-3 w-3" />}
+          {actionLoading[item.id] === 'RESOLVE_EXCEPTION' ? 'Working...' : 'Resolve'}
         </Button>
         <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => router.push(`/workspace/import/${item.id}`)}>
           Details
@@ -478,7 +518,7 @@ export default function ImportPage() {
               <button onClick={() => setViewMode('list')}
                 className={`px-3 py-1.5 text-xs font-medium rounded-r-lg ${viewMode === 'list' ? 'bg-blue-600 text-white' : 'text-gray-500'}`}>List</button>
             </div>
-            <Button variant="outline" size="sm" onClick={fetchData}>
+            <Button variant="outline" size="sm" onClick={() => void fetchData(false)}>
               <RefreshCw className="mr-1 h-4 w-4" /> Refresh
             </Button>
           </div>
@@ -544,7 +584,7 @@ export default function ImportPage() {
                       className="cursor-pointer rounded-lg border border-gray-100 p-2 transition-colors hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/50"
                       onClick={() => router.push(`/workspace/import/${item.id}`)}>
                       <p className="text-xs font-medium text-gray-900 dark:text-white truncate">{item.awbNumber}</p>
-                      <p className="text-[10px] text-gray-500">{item.awbPieces} pcs · {item.awbWeight}kg</p>
+                      <p className="text-[10px] text-gray-500">{item.awbPieces} pcs  -  {item.awbWeight}kg</p>
                       {(() => {
                         const next = NEXT_STEP[item.workflowStatus as string];
                         if (!next) return null;
@@ -596,8 +636,8 @@ export default function ImportPage() {
                       )}
                     </div>
                     <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                      {i.originStation?.code || '-'} → {i.destinationStation?.code || '-'}
-                      <span> · {i.awbPieces} pcs · {i.awbWeight} kg</span>
+                      {i.originStation?.code || '-'} - {i.destinationStation?.code || '-'}
+                      <span>  -  {i.awbPieces} pcs  -  {i.awbWeight} kg</span>
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 ml-2">
@@ -620,7 +660,7 @@ export default function ImportPage() {
             <DialogHeader>
               <DialogTitle>Verify Cargo</DialogTitle>
               <DialogDescription>
-                {verifyEntity.awbNumber} — confirm documents, pieces, and weight in one step. Each check is recorded on the shipment timeline and audit log.
+                {verifyEntity.awbNumber} - confirm documents, pieces, and weight in one step. Each check is recorded on the shipment timeline and audit log.
               </DialogDescription>
             </DialogHeader>
 

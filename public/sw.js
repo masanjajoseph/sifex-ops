@@ -1,9 +1,10 @@
-const SHELL_CACHE = "sifex-v2-shell-3";
-const DATA_CACHE = "sifex-v2-data-1";
+const SHELL_CACHE = "sifex-v2-shell-4";
+const DATA_CACHE = "sifex-v2-data-2";
 const SHELL_ASSETS = [
   "/offline",
   "/login",
   "/logo.png",
+  "/manifest.webmanifest",
   "/pwa/icon-192.png",
   "/pwa/icon-512.png",
 ];
@@ -17,6 +18,10 @@ const CACHEABLE_API_PREFIXES = [
   "/api/billing",
   "/api/deliveries",
   "/api/customers",
+  "/api/dashboard",
+  "/api/notifications",
+  "/api/stations",
+  "/api/search",
 ];
 
 async function precacheOfflinePage(cache) {
@@ -132,12 +137,24 @@ async function networkFirstApi(request) {
 async function cacheFirstAsset(request) {
   const cached = await caches.match(request);
   if (cached) return cached;
-  const response = await fetch(request);
-  if (response.ok) {
-    const cache = await caches.open(SHELL_CACHE);
-    cache.put(request, response.clone()).catch(() => undefined);
+  try {
+    const response = await fetch(request);
+    if (response.ok) {
+      const cache = await caches.open(SHELL_CACHE);
+      cache.put(request, response.clone()).catch(() => undefined);
+    }
+    return response;
+  } catch {
+    if (cached) return cached;
+    return new Response("", { status: 504 });
   }
-  return response;
+}
+
+function offlineApiResponse() {
+  return new Response(
+    JSON.stringify({ success: false, offline: true, error: "Offline. This data is unavailable until connection returns." }),
+    { status: 503, headers: { "Content-Type": "application/json", "X-Sifex-Offline": "true" } },
+  );
 }
 
 self.addEventListener("fetch", (event) => {
@@ -146,10 +163,13 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/auth")) return;
 
   if (url.pathname.startsWith("/api/")) {
     if (isCacheableApi(url.pathname)) {
       event.respondWith(networkFirstApi(request));
+    } else {
+      event.respondWith(fetch(request).catch(() => offlineApiResponse()));
     }
     return;
   }

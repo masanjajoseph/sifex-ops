@@ -1,6 +1,5 @@
 package tz.co.sifex.api.operations;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -15,7 +14,6 @@ import java.util.*;
 
 /** Read-only manifest reconciliation plus customs declaration records. */
 @RestController
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class ManifestAndCustomsController {
     private static final double WEIGHT_TOLERANCE_KG = 0.5;
     private final NamedParameterJdbcTemplate jdbc;

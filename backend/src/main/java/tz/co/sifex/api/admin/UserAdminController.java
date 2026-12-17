@@ -1,7 +1,6 @@
 package tz.co.sifex.api.admin;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -25,7 +24,6 @@ import java.util.*;
  */
 @RestController
 @RequestMapping("/api/v2/users")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class UserAdminController {
     private final NamedParameterJdbcTemplate jdbc;
     private final AuditService audit;

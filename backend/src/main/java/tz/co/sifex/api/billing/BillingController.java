@@ -1,6 +1,5 @@
 package tz.co.sifex.api.billing;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -14,12 +13,54 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/v2/billing")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class BillingController {
     private final NamedParameterJdbcTemplate jdbc;
     private final WorkflowService workflowService;
     private final BCryptPasswordEncoder bcrypt = new BCryptPasswordEncoder();
     public BillingController(NamedParameterJdbcTemplate jdbc, WorkflowService workflowService) { this.jdbc = jdbc; this.workflowService = workflowService; }
+
+    private Object json(Object value) {
+        if (value == null) return null;
+        try {
+            if ("org.postgresql.util.PGobject".equals(value.getClass().getName())) {
+                Object v = value.getClass().getMethod("getValue").invoke(value);
+                if (v == null) return null;
+                String s = String.valueOf(v);
+                if (s.isBlank()) return null;
+                return parseJsonString(s);
+            }
+        } catch (Exception ignored) {}
+        if (value instanceof String s) {
+            String t = s.trim();
+            if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
+                return parseJsonString(s);
+            }
+        }
+        return value;
+    }
+
+    private Object parseJsonString(String v) {
+        try {
+            Class<?> omClass = Class.forName("tools.jackson.databind.ObjectMapper");
+            Object om = omClass.getDeclaredConstructor().newInstance();
+            return omClass.getMethod("readValue", String.class, Class.class).invoke(om, v, Object.class);
+        } catch (Exception e) {
+            try {
+                Class<?> omClass = Class.forName("com.fasterxml.jackson.databind.ObjectMapper");
+                Object om = omClass.getDeclaredConstructor().newInstance();
+                return omClass.getMethod("readValue", String.class, Class.class).invoke(om, v, Object.class);
+            } catch (Exception e2) {
+                return v;
+            }
+        }
+    }
+
+    private void normalizeJson(Map<String, Object> row, String... keys) {
+        if (row == null) return;
+        for (String key : keys) {
+            if (row.containsKey(key)) row.put(key, json(row.get(key)));
+        }
+    }
 
     @GetMapping
     public ResponseEntity<?> list(@RequestParam(defaultValue = "1") int page,
@@ -52,6 +93,7 @@ public class BillingController {
                 left join house_awbs h on h.id = b.house_awb_id
                 left join master_awbs m on m.id = h.master_awb_id
                 """ + where + " order by b.created_at desc limit :limit offset :offset", params);
+        for (Map<String, Object> item : items) normalizeJson(item, "customer", "houseAWB");
         int t = total == null ? 0 : total;
         return ResponseEntity.ok(Map.of("success", true, "data", items, "meta", Map.of("page", page, "limit", limit, "total", t)));
     }
@@ -95,6 +137,7 @@ public class BillingController {
         if (!settings.isEmpty() && settings.get(0).get("exchange_rate") != null) exchangeRate = settings.get(0).get("exchange_rate");
 
         Map<String, Object> out = new LinkedHashMap<>(rows.get(0));
+        normalizeJson(out, "billingCharges", "payments", "customer", "houseAWB", "signedBy");
         out.put("exchangeRate", exchangeRate);
         out.put("exchangeRateDate", exchangeRateDate);
         return ResponseEntity.ok(Map.of("success", true, "data", out));
@@ -206,8 +249,8 @@ public class BillingController {
         String newStatus = status.toUpperCase();
 
         jdbc.update("""
-                insert into payments (id, processed_by_id, billing_record_id, amount, currency, payment_method, reference, exchange_rate, created_at, updated_at)
-                values (:id::uuid,:uid::uuid,:billingId::uuid,:amount,:currency,cast(:method as "PaymentMethod"),:reference,1.0,now(),now())
+                insert into payments (id, processed_by_id, billing_record_id, amount, currency, payment_method, reference, exchange_rate, created_at)
+                values (:id::uuid,:uid::uuid,:billingId::uuid,:amount,:currency,cast(:method as "PaymentMethod"),:reference,1.0,now())
                 """, new MapSqlParameterSource().addValue("id", UUID.randomUUID().toString()).addValue("uid", user.userId()).addValue("billingId", id)
                 .addValue("amount", totalAmount).addValue("currency", currency).addValue("method", method.toUpperCase()).addValue("reference", reference));
 

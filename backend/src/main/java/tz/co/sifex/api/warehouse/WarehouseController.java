@@ -1,6 +1,5 @@
 package tz.co.sifex.api.warehouse;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -12,7 +11,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/v2/warehouse")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class WarehouseController {
     private final NamedParameterJdbcTemplate jdbc;
     public WarehouseController(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }

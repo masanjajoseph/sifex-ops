@@ -23,29 +23,26 @@ const importSubStatuses = [
 export type ImportCustomsSubStatus = typeof importSubStatuses[number];
 
 const exportQuickActions: Record<string, QuickAction[]> = {
-  // Simplified flow -----------------------------------------------------------
+  // Simplified SIFEX export flow ------------------------------------------------
+  // ACCEPTED (HAWBs not attached to a MAWB) → LOADED → MANIFESTED → DEPARTED → IN_TRANSIT
   [ExportWorkflowStatus.ACCEPTED]: [
-    { id: "assign-hawbs", label: "Assign HAWBs", action: "ASSIGN_HAWB", icon: "Link", variant: "primary", requiresPermission: "master-awb.update" },
+    { id: "load-hawbs", label: "Loaded", action: "ASSIGN_HAWB", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
     { id: "edit-mawb", label: "Edit MAWB", action: "EDIT_SHIPMENT", icon: "Edit", variant: "outline", requiresPermission: "export.update" },
   ],
-  [ExportWorkflowStatus.ASSIGNED]: [
-    { id: "generate-manifest-a", label: "Generate Manifest", action: "GENERATE_MANIFEST", icon: "FileText", variant: "primary", requiresPermission: "manifests.create" },
-    { id: "complete-loading-a", label: "Complete Loading", action: "COMPLETE_LOADING", icon: "Package", variant: "outline", requiresPermission: "master-awb.update" },
+  [ExportWorkflowStatus.LOADED]: [
+    { id: "mark-manifested", label: "Manifested", action: "GENERATE_MANIFEST", icon: "FileText", variant: "primary", requiresPermission: "master-awb.update" },
   ],
   [ExportWorkflowStatus.MANIFESTED]: [
-    { id: "complete-loading-m", label: "Complete Loading", action: "COMPLETE_LOADING", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
-    { id: "depart-m", label: "Depart Flight", action: "DEPART_FLIGHT", icon: "Plane", variant: "primary", requiresPermission: "warehouse.dispatch", requiresConfirmation: true, confirmationMessage: "Confirm cargo departed on this flight?" },
-    { id: "print-manifest-m", label: "Print Manifest", action: "PRINT_MANIFEST", icon: "Printer", variant: "outline", requiresPermission: "master-awb.view" },
-  ],
-  [ExportWorkflowStatus.LOADED]: [
-    { id: "generate-manifest-l", label: "Generate Manifest", action: "GENERATE_MANIFEST", icon: "FileText", variant: "primary", requiresPermission: "manifests.create" },
-    { id: "depart-l", label: "Depart Flight", action: "DEPART_FLIGHT", icon: "Plane", variant: "primary", requiresPermission: "warehouse.dispatch", requiresConfirmation: true, confirmationMessage: "Confirm cargo departed on this flight?" },
+    { id: "depart-shipment", label: "Departed", action: "DEPART_FLIGHT", icon: "Plane", variant: "primary", requiresPermission: "warehouse.dispatch", requiresConfirmation: true, confirmationMessage: "Confirm this shipment has departed?" },
   ],
   [ExportWorkflowStatus.DEPARTED]: [
-    { id: "mark-in-transit", label: "Mark In Transit", action: "MARK_IN_TRANSIT", icon: "Send", variant: "primary", requiresPermission: "warehouse.dispatch" },
+    { id: "mark-in-transit", label: "In Transit", action: "MARK_IN_TRANSIT", icon: "Send", variant: "primary", requiresPermission: "warehouse.dispatch" },
     { id: "view-timeline-d", label: "View Timeline", action: "VIEW_TIMELINE", icon: "Clock", variant: "ghost" },
   ],
-  // Legacy statuses -----------------------------------------------------------
+  // Legacy recovery actions -----------------------------------------------------
+  [ExportWorkflowStatus.ASSIGNED]: [
+    { id: "complete-loading-a", label: "Loaded", action: "COMPLETE_LOADING", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
+  ],
   [ExportWorkflowStatus.DRAFT]: [
     { id: "accept-mawb", label: "Accept MAWB", action: "ACCEPT_MAWB", icon: "CheckCircle", variant: "primary", requiresPermission: "master-awb.update" },
     { id: "edit-shipment", label: "Edit Shipment", action: "EDIT_SHIPMENT", icon: "Edit", variant: "outline", requiresPermission: "export.update" },
@@ -54,32 +51,29 @@ const exportQuickActions: Record<string, QuickAction[]> = {
     { id: "assign-customer", label: "Assign Customer", action: "ASSIGN_CUSTOMER", icon: "UserPlus", variant: "outline", requiresPermission: "export.update" },
   ],
   [ExportWorkflowStatus.VALIDATED]: [
-    { id: "generate-hawb", label: "Generate HAWB", action: "GENERATE_HAWB", icon: "FileText", variant: "primary", requiresPermission: "house-awb.create" },
-    { id: "print-hawb", label: "Print HAWB", action: "PRINT_HAWB", icon: "Printer", variant: "outline", requiresPermission: "master-awb.view" },
+    { id: "load-hawbs-v", label: "Loaded", action: "ASSIGN_HAWB", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
+    { id: "generate-hawb", label: "Generate HAWB", action: "GENERATE_HAWB", icon: "FileText", variant: "outline", requiresPermission: "house-awb.create" },
     { id: "view-cargo", label: "View Cargo", action: "VIEW_CARGO", icon: "Package", variant: "ghost" },
   ],
   [ExportWorkflowStatus.HAWB_GENERATED]: [
-    { id: "start-loading", label: "Start Loading", action: "START_LOADING", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
-    { id: "assign-mawb", label: "Assign HAWBs", action: "ASSIGN_MAWB", icon: "Link", variant: "outline", requiresPermission: "master-awb.update" },
+    { id: "load-hawbs-h", label: "Loaded", action: "ASSIGN_HAWB", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
     { id: "print-label", label: "Print Label", action: "PRINT_LABEL", icon: "Printer", variant: "outline", requiresPermission: "master-awb.view" },
   ],
   [ExportWorkflowStatus.LOADING]: [
-    { id: "loading-view", label: "Loading View", action: "LOADING_VIEW", icon: "Package", variant: "primary" },
-    { id: "complete-loading", label: "Complete Loading", action: "COMPLETE_LOADING", icon: "CheckCircle", variant: "primary", requiresPermission: "master-awb.update", requiresConfirmation: true, confirmationMessage: "Confirm all HAWBs loaded onto MAWB?" },
+    { id: "complete-loading", label: "Loaded", action: "COMPLETE_LOADING", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
   ],
   [ExportWorkflowStatus.MAWB_ASSIGNED]: [
-    { id: "generate-manifest", label: "Generate Manifest", action: "GENERATE_MANIFEST", icon: "FileText", variant: "primary", requiresPermission: "manifests.create" },
-    { id: "print-manifest", label: "Print Manifest", action: "PRINT_MANIFEST", icon: "Printer", variant: "outline", requiresPermission: "master-awb.view" },
-    { id: "verify-cargo", label: "Verify Cargo", action: "VERIFY_CARGO", icon: "Shield", variant: "outline", requiresPermission: "master-awb.update" },
+    { id: "mark-manifested-legacy", label: "Manifested", action: "GENERATE_MANIFEST", icon: "FileText", variant: "primary", requiresPermission: "master-awb.update" },
   ],
   [ExportWorkflowStatus.MANIFEST_CREATED]: [
-    { id: "view-manifest", label: "View Manifest", action: "VIEW_MANIFEST", icon: "FileText", variant: "outline" },
-    { id: "print-manifest", label: "Print Manifest", action: "PRINT_MANIFEST", icon: "Printer", variant: "outline", requiresPermission: "master-awb.view" },
-    { id: "assign-flight", label: "Assign Flight", action: "ASSIGN_FLIGHT", icon: "Plane", variant: "primary", requiresPermission: "flights.schedule" },
+    { id: "depart-shipment-mc", label: "Departed", action: "DEPART_FLIGHT", icon: "Plane", variant: "primary", requiresPermission: "warehouse.dispatch", requiresConfirmation: true, confirmationMessage: "Confirm this shipment has departed?" },
     { id: "view-flight", label: "View Flight", action: "VIEW_FLIGHT", icon: "Eye", variant: "ghost" },
   ],
   [ExportWorkflowStatus.FLIGHT_ASSIGNED]: [
-    { id: "dispatch-flight", label: "Dispatch Flight", action: "DISPATCH_FLIGHT", icon: "Send", variant: "primary", requiresPermission: "warehouse.dispatch", requiresConfirmation: true, confirmationMessage: "Confirm flight dispatch? This will move the shipment to In Transit." },
+    { id: "depart-shipment-fa", label: "Departed", action: "DEPART_FLIGHT", icon: "Plane", variant: "primary", requiresPermission: "warehouse.dispatch", requiresConfirmation: true, confirmationMessage: "Confirm this shipment has departed?" },
+  ],
+  [ExportWorkflowStatus.DISPATCHED]: [
+    { id: "mark-in-transit-d", label: "In Transit", action: "MARK_IN_TRANSIT", icon: "Send", variant: "primary", requiresPermission: "warehouse.dispatch" },
   ],
   [ExportWorkflowStatus.IN_TRANSIT]: [
     { id: "track-flight", label: "Track Flight", action: "TRACK_FLIGHT", icon: "MapPin", variant: "outline" },
@@ -90,18 +84,16 @@ const exportQuickActions: Record<string, QuickAction[]> = {
 const exportTransitions: WorkflowTransition[] = [
   // Simplified flow -----------------------------------------------------------
   { from: ExportWorkflowStatus.DRAFT, to: ExportWorkflowStatus.ACCEPTED, action: "ACCEPT_MAWB", requiredPermission: "master-awb.update", auditEvent: "export.mawb_accepted" },
-  { from: ExportWorkflowStatus.VALIDATED, to: ExportWorkflowStatus.ASSIGNED, action: "ASSIGN_HAWB", requiredPermission: "master-awb.update", auditEvent: "export.hawbs_assigned", hawbToStatus: "ASSIGNED" },
-  { from: ExportWorkflowStatus.HAWB_GENERATED, to: ExportWorkflowStatus.ASSIGNED, action: "ASSIGN_HAWB", requiredPermission: "master-awb.update", auditEvent: "export.hawbs_assigned", hawbToStatus: "ASSIGNED" },
-  { from: ExportWorkflowStatus.ACCEPTED, to: ExportWorkflowStatus.ASSIGNED, action: "ASSIGN_HAWB", requiredPermission: "master-awb.update", auditEvent: "export.hawbs_assigned", notificationEvent: "EXPORT_HAWBS_ASSIGNED", hawbToStatus: "ASSIGNED" },
-  // Legacy alias kept so older clients keep working.
-  { from: ExportWorkflowStatus.ACCEPTED, to: ExportWorkflowStatus.ASSIGNED, action: "ASSIGN_MAWB", requiredPermission: "master-awb.update", auditEvent: "export.hawbs_assigned", hawbToStatus: "ASSIGNED" },
-  { from: ExportWorkflowStatus.ASSIGNED, to: ExportWorkflowStatus.MANIFESTED, action: "GENERATE_MANIFEST", requiredPermission: "manifests.create", auditEvent: "export.manifest_created", hawbToStatus: "MANIFESTED" },
+  { from: ExportWorkflowStatus.VALIDATED, to: ExportWorkflowStatus.LOADED, action: "ASSIGN_HAWB", requiredPermission: "master-awb.update", auditEvent: "export.loaded", hawbToStatus: "LOADED" },
+  { from: ExportWorkflowStatus.HAWB_GENERATED, to: ExportWorkflowStatus.LOADED, action: "ASSIGN_HAWB", requiredPermission: "master-awb.update", auditEvent: "export.loaded", hawbToStatus: "LOADED" },
+  { from: ExportWorkflowStatus.ACCEPTED, to: ExportWorkflowStatus.LOADED, action: "ASSIGN_HAWB", requiredPermission: "master-awb.update", auditEvent: "export.loaded", hawbToStatus: "LOADED" },
   { from: ExportWorkflowStatus.ASSIGNED, to: ExportWorkflowStatus.LOADED, action: "COMPLETE_LOADING", requiredPermission: "master-awb.update", auditEvent: "export.loaded", hawbToStatus: "LOADED" },
-  { from: ExportWorkflowStatus.MANIFESTED, to: ExportWorkflowStatus.LOADED, action: "COMPLETE_LOADING", requiredPermission: "master-awb.update", auditEvent: "export.loaded", hawbToStatus: "LOADED" },
-  { from: ExportWorkflowStatus.LOADED, to: ExportWorkflowStatus.MANIFESTED, action: "GENERATE_MANIFEST", requiredPermission: "manifests.create", auditEvent: "export.manifest_created", hawbToStatus: "MANIFESTED" },
+  { from: ExportWorkflowStatus.LOADED, to: ExportWorkflowStatus.MANIFESTED, action: "GENERATE_MANIFEST", requiredPermission: "master-awb.update", auditEvent: "export.manifest_created", hawbToStatus: "MANIFESTED" },
   { from: ExportWorkflowStatus.MANIFESTED, to: ExportWorkflowStatus.DEPARTED, action: "DEPART_FLIGHT", requiredPermission: "warehouse.dispatch", auditEvent: "export.departed", notificationEvent: "EXPORT_DEPARTED", hawbToStatus: "DEPARTED" },
-  { from: ExportWorkflowStatus.LOADED, to: ExportWorkflowStatus.DEPARTED, action: "DEPART_FLIGHT", requiredPermission: "warehouse.dispatch", auditEvent: "export.departed", notificationEvent: "EXPORT_DEPARTED", hawbToStatus: "DEPARTED" },
   { from: ExportWorkflowStatus.DEPARTED, to: ExportWorkflowStatus.IN_TRANSIT, action: "MARK_IN_TRANSIT", requiredPermission: "warehouse.dispatch", auditEvent: "export.in_transit", notificationEvent: "EXPORT_IN_TRANSIT", notificationTargetModule: WorkflowModule.IMPORT, notificationMessage: "Cargo is in transit. Prepare for arrival.", hawbToStatus: "IN_TRANSIT" },
+  // Legacy recovery for records created before the simplified chain.
+  { from: ExportWorkflowStatus.MANIFEST_CREATED, to: ExportWorkflowStatus.DEPARTED, action: "DEPART_FLIGHT", requiredPermission: "warehouse.dispatch", auditEvent: "export.departed", notificationEvent: "EXPORT_DEPARTED", hawbToStatus: "DEPARTED" },
+  { from: ExportWorkflowStatus.FLIGHT_ASSIGNED, to: ExportWorkflowStatus.DEPARTED, action: "DEPART_FLIGHT", requiredPermission: "warehouse.dispatch", auditEvent: "export.departed", notificationEvent: "EXPORT_DEPARTED", hawbToStatus: "DEPARTED" },
   // Legacy flow ---------------------------------------------------------------
   { from: ExportWorkflowStatus.DRAFT, to: ExportWorkflowStatus.VALIDATED, action: "VALIDATE_SHIPMENT", requiredPermission: "export.approve", auditEvent: "export.shipment_validated", notificationEvent: "EXPORT_SHIPMENT_VALIDATED" },
   { from: ExportWorkflowStatus.VALIDATED, to: ExportWorkflowStatus.HAWB_GENERATED, action: "GENERATE_HAWB", requiredPermission: "house-awb.create", auditEvent: "export.hawb_generated" },
@@ -221,7 +213,9 @@ const importTransitions: WorkflowTransition[] = [
   { from: ImportWorkflowStatus.WAREHOUSE, to: ImportWorkflowStatus.DELIVERY, action: "SEND_TO_DELIVERY", requiredPermission: "delivery.assign", auditEvent: "import.delivery_started", notificationTargetModule: WorkflowModule.DELIVERY, notificationMessage: "Cargo charged and ready for delivery.", sideEffects: [{ type: "UPDATE_RELATED", target: "workflowStage", data: { stage: "DELIVERY" } }] },
 
   // Arrival flow
-  { from: ImportWorkflowStatus.PRE_ARRIVAL, to: ImportWorkflowStatus.TERMINAL_ARRIVED, action: "CONFIRM_ARRIVAL", requiredPermission: "warehouse.receive", auditEvent: "import.arrived", notificationEvent: "IMPORT_ARRIVED" },
+  // Allow Confirm Arrival directly from export-side transit statuses shown in the import queue.
+  { from: ExportWorkflowStatus.DISPATCHED, to: ImportWorkflowStatus.ARRIVED, action: "CONFIRM_ARRIVAL", requiredPermission: "warehouse.receive", auditEvent: "import.arrived", notificationEvent: "IMPORT_ARRIVED", notificationTargetModule: WorkflowModule.IMPORT, notificationMessage: "Cargo has arrived at destination.", sideEffects: [{ type: "UPDATE_RELATED", target: "workflowStage", data: { stage: "IMPORT" } }] },
+  { from: ExportWorkflowStatus.IN_TRANSIT, to: ImportWorkflowStatus.ARRIVED, action: "CONFIRM_ARRIVAL", requiredPermission: "warehouse.receive", auditEvent: "import.arrived", notificationEvent: "IMPORT_ARRIVED", notificationTargetModule: WorkflowModule.IMPORT, notificationMessage: "Cargo has arrived at destination.", sideEffects: [{ type: "UPDATE_RELATED", target: "workflowStage", data: { stage: "IMPORT" } }] },
   { from: ImportWorkflowStatus.TERMINAL_ARRIVED, to: ImportWorkflowStatus.MANIFEST_VERIFIED, action: "VERIFY_MANIFEST", requiredPermission: "import.update", auditEvent: "import.manifest_verified" },
 
   // Document flow

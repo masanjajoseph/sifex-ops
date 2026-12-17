@@ -2,7 +2,6 @@ package tz.co.sifex.api.timeline;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -21,7 +20,6 @@ import java.util.Map;
 import java.util.UUID;
 
 @RestController
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class TimelineController {
     private static final List<String> STAGE_ORDER = List.of("EXPORT", "IMPORT", "WAREHOUSE", "DELIVERY", "COMPLETED");
     private static final Map<String, String> STAGE_LABELS = Map.of(

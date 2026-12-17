@@ -1,6 +1,5 @@
 package tz.co.sifex.api.shipment;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -12,7 +11,6 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/v2/stations")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class StationController {
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -56,7 +54,7 @@ public class StationController {
 
         List<Map<String, Object>> items = jdbc.queryForList("""
                 select id::text as id, code, name, type::text as type, branch_id::text as "branchId",
-                       address, city, country, phone, email, is_active as "isActive",
+                       address, city, country, is_active as "isActive",
                        created_at as "createdAt", updated_at as "updatedAt"
                 from stations
                 """ + where + " order by name asc", params);

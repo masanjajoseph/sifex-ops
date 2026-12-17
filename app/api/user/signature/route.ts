@@ -45,11 +45,27 @@ export const PUT = withErrorHandler(async (req: NextRequest) => {
   }
   const data: Record<string, unknown> = {};
 
-  if (body.signatureImage !== undefined) data.signatureImage = body.signatureImage;
+  if (body.signatureImage !== undefined) {
+    const v = body.signatureImage;
+    if (v === null || v === '') {
+      data.signatureImage = null;
+    } else if (typeof v !== 'string') {
+      return apiError(new Error('Invalid signature image'), 400);
+    } else if (v.startsWith('data:image/')) {
+      // Inline data URL (preferred: no third-party storage). Limit payload size.
+      if (v.length > 2_000_000) return apiError(new Error('Signature image is too large (max 1MB)'), 400);
+      data.signatureImage = v;
+    } else if (/^https:\/\//i.test(v)) {
+      // Backward-compat for existing hosted signatures.
+      data.signatureImage = v;
+    } else {
+      return apiError(new Error('Invalid signature image format'), 400);
+    }
+  }
 
   if (body.pin !== undefined) {
-    if (typeof body.pin !== "string" || !/^\d{4,10}$/.test(body.pin))
-      return apiError(new Error("PIN must be 4-10 digits"), 400);
+    if (typeof body.pin !== "string" || !/^\d{4}$/.test(body.pin))
+      return apiError(new Error("PIN must be exactly 4 digits"), 400);
     data.signaturePin = await hash(body.pin, 10);
     sendEmail({
       to: session.user.email,

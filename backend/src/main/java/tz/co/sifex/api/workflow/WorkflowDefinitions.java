@@ -8,19 +8,18 @@ public final class WorkflowDefinitions {
     private WorkflowDefinitions() {}
 
     public static final List<WorkflowTransitionDef> TRANSITIONS = List.of(
-            // Export simplified
+            // Export simplified: ACCEPTED → LOADED → MANIFESTED → DEPARTED → IN_TRANSIT
             WorkflowTransitionDef.of("DRAFT", "ACCEPTED", "ACCEPT_MAWB", "master-awb.update", "export.mawb_accepted"),
-            WorkflowTransitionDef.of("VALIDATED", "ASSIGNED", "ASSIGN_HAWB", "master-awb.update", "export.hawbs_assigned", "ASSIGNED", null),
-            WorkflowTransitionDef.of("HAWB_GENERATED", "ASSIGNED", "ASSIGN_HAWB", "master-awb.update", "export.hawbs_assigned", "ASSIGNED", null),
-            WorkflowTransitionDef.of("ACCEPTED", "ASSIGNED", "ASSIGN_HAWB", "master-awb.update", "export.hawbs_assigned", "ASSIGNED", null),
-            WorkflowTransitionDef.of("ACCEPTED", "ASSIGNED", "ASSIGN_MAWB", "master-awb.update", "export.hawbs_assigned", "ASSIGNED", null),
-            WorkflowTransitionDef.of("ASSIGNED", "MANIFESTED", "GENERATE_MANIFEST", "manifests.create", "export.manifest_created", "MANIFESTED", null),
+            WorkflowTransitionDef.of("VALIDATED", "LOADED", "ASSIGN_HAWB", "master-awb.update", "export.loaded", "LOADED", null),
+            WorkflowTransitionDef.of("HAWB_GENERATED", "LOADED", "ASSIGN_HAWB", "master-awb.update", "export.loaded", "LOADED", null),
+            WorkflowTransitionDef.of("ACCEPTED", "LOADED", "ASSIGN_HAWB", "master-awb.update", "export.loaded", "LOADED", null),
             WorkflowTransitionDef.of("ASSIGNED", "LOADED", "COMPLETE_LOADING", "master-awb.update", "export.loaded", "LOADED", null),
-            WorkflowTransitionDef.of("MANIFESTED", "LOADED", "COMPLETE_LOADING", "master-awb.update", "export.loaded", "LOADED", null),
-            WorkflowTransitionDef.of("LOADED", "MANIFESTED", "GENERATE_MANIFEST", "manifests.create", "export.manifest_created", "MANIFESTED", null),
+            WorkflowTransitionDef.of("LOADED", "MANIFESTED", "GENERATE_MANIFEST", "master-awb.update", "export.manifest_created", "MANIFESTED", null),
             WorkflowTransitionDef.of("MANIFESTED", "DEPARTED", "DEPART_FLIGHT", "warehouse.dispatch", "export.departed", "DEPARTED", null),
-            WorkflowTransitionDef.of("LOADED", "DEPARTED", "DEPART_FLIGHT", "warehouse.dispatch", "export.departed", "DEPARTED", null),
             WorkflowTransitionDef.of("DEPARTED", "IN_TRANSIT", "MARK_IN_TRANSIT", "warehouse.dispatch", "export.in_transit", "IN_TRANSIT", null),
+            // Legacy recovery for records created before the simplified chain.
+            WorkflowTransitionDef.of("MANIFEST_CREATED", "DEPARTED", "DEPART_FLIGHT", "warehouse.dispatch", "export.departed", "DEPARTED", null),
+            WorkflowTransitionDef.of("FLIGHT_ASSIGNED", "DEPARTED", "DEPART_FLIGHT", "warehouse.dispatch", "export.departed", "DEPARTED", null),
             // Export legacy
             WorkflowTransitionDef.of("DRAFT", "VALIDATED", "VALIDATE_SHIPMENT", "export.approve", "export.shipment_validated"),
             WorkflowTransitionDef.of("VALIDATED", "HAWB_GENERATED", "GENERATE_HAWB", "house-awb.create", "export.hawb_generated"),
@@ -41,7 +40,9 @@ public final class WorkflowDefinitions {
             WorkflowTransitionDef.of("CUSTOMS_HOLD", "RELEASED", "RESOLVE_HOLD", "customs.update", "import.customs_hold_resolved"),
             WorkflowTransitionDef.of("RELEASED", "WAREHOUSE", "RECEIVE_INTO_WAREHOUSE", "warehouse.receive", "import.warehouse_received", null, "WAREHOUSE"),
             WorkflowTransitionDef.of("WAREHOUSE", "DELIVERY", "SEND_TO_DELIVERY", "delivery.assign", "import.delivery_started", null, "DELIVERY"),
-            WorkflowTransitionDef.of("PRE_ARRIVAL", "TERMINAL_ARRIVED", "CONFIRM_ARRIVAL", "warehouse.receive", "import.arrived"),
+            // Allow Confirm Arrival directly from export-side transit statuses shown in import queue.
+            WorkflowTransitionDef.of("DISPATCHED", "ARRIVED", "CONFIRM_ARRIVAL", "warehouse.receive", "import.arrived", null, "IMPORT"),
+            WorkflowTransitionDef.of("IN_TRANSIT", "ARRIVED", "CONFIRM_ARRIVAL", "warehouse.receive", "import.arrived", null, "IMPORT"),
             WorkflowTransitionDef.of("TERMINAL_ARRIVED", "MANIFEST_VERIFIED", "VERIFY_MANIFEST", "import.update", "import.manifest_verified"),
             WorkflowTransitionDef.of("MANIFEST_VERIFIED", "MAWB_RECEIVED", "RECEIVE_MAWB", "import.update", "import.mawb_received"),
             WorkflowTransitionDef.of("MAWB_RECEIVED", "RECEIVED", "RECEIVE_HAWBS", "warehouse.receive", "import.received"),

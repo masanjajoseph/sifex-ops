@@ -1,6 +1,5 @@
 package tz.co.sifex.api.tcra;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -13,7 +12,6 @@ import java.util.*;
 /** TCRA audit/outbox visibility. Transmission stays in the TCRA worker until its signed client is moved as one unit. */
 @RestController
 @RequestMapping("/api/v2/tcra")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class TcraController {
     private static final Set<String> OUTBOX_STATUSES=Set.of("PENDING","PROCESSING","SENT","FAILED");
     private final NamedParameterJdbcTemplate jdbc;

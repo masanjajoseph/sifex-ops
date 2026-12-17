@@ -1,6 +1,5 @@
 package tz.co.sifex.api.shipment;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -13,12 +12,49 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/v2/house-awbs")
-@ConditionalOnBean(NamedParameterJdbcTemplate.class)
 public class HouseAwbController {
     private final NamedParameterJdbcTemplate jdbc;
 
     public HouseAwbController(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    private Object json(Object value) {
+        if (value == null) return null;
+        try {
+            if ("org.postgresql.util.PGobject".equals(value.getClass().getName())) {
+                Object v = value.getClass().getMethod("getValue").invoke(value);
+                if (v == null) return null;
+                String str = String.valueOf(v);
+                if (str.isBlank()) return null;
+                return parseJsonString(str);
+            }
+        } catch (Exception ignored) {}
+        if (value instanceof String str) {
+            String t = str.trim();
+            if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) return parseJsonString(str);
+        }
+        return value;
+    }
+    private Object parseJsonString(String v) {
+        try {
+            Class<?> omClass = Class.forName("tools.jackson.databind.ObjectMapper");
+            Object om = omClass.getDeclaredConstructor().newInstance();
+            return omClass.getMethod("readValue", String.class, Class.class).invoke(om, v, Object.class);
+        } catch (Exception e) {
+            try {
+                Class<?> omClass = Class.forName("com.fasterxml.jackson.databind.ObjectMapper");
+                Object om = omClass.getDeclaredConstructor().newInstance();
+                return omClass.getMethod("readValue", String.class, Class.class).invoke(om, v, Object.class);
+            } catch (Exception e2) { return v; }
+        }
+    }
+    private void normalizeJson(Map<String, Object> row, String... keys) {
+        if (row == null) return;
+        for (String key : keys) { if (row.containsKey(key)) row.put(key, json(row.get(key))); }
+    }
+    private void normalizeHouseAwb(Map<String, Object> row) {
+        normalizeJson(row, "shipper", "receiver", "masterAWB", "billingRecords");
     }
 
     @GetMapping("/{id}")
@@ -50,7 +86,7 @@ public class HouseAwbController {
                 where h.id = :id::uuid and h.deleted_at is null
                 """, new MapSqlParameterSource("id", UUID.fromString(id)));
         if (items.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "House AWB not found"));
-        return ResponseEntity.ok(Map.of("success", true, "data", items.get(0)));
+        Map<String, Object> row = new LinkedHashMap<>(items.get(0)); normalizeHouseAwb(row); return ResponseEntity.ok(Map.of("success", true, "data", row));
     }
 
     @PostMapping
@@ -180,7 +216,7 @@ public class HouseAwbController {
         Map<String, Object> destStation = stations.get(0);
         String stationCode = String.valueOf(destStation.get("code"));
         String stationName = String.valueOf(destStation.get("name")).toUpperCase().replaceAll("\\s+", "_");
-        String newShipmentType = stationCode + "_" + stationName;
+        String newShipmentType = "HKG".equals(stationCode) ? "HKG_HONGKONG" : (stationCode + "_" + stationName);
 
         List<Map<String, Object>> rates = jdbc.queryForList("""
                 select rate_per_kg, currency from freight_rates
@@ -243,7 +279,7 @@ public class HouseAwbController {
 
         jdbc.update("""
                 insert into tracking_events (id, entity_type, entity_id, event_type, status, title, user_id, created_at)
-                values (:id::uuid, 'HouseAWB', :entityId, 'TRANSFERRED', :status, :title, :userId::uuid, now())
+                values (:id::uuid, 'HouseAWB', :entityId::uuid, 'TRANSFERRED', :status, :title, :userId::uuid, now())
                 """, new MapSqlParameterSource().addValue("id", UUID.randomUUID().toString()).addValue("entityId", id)
                 .addValue("status", asStringOrDefault(hawb.get("cargo_status"), "INITIATED"))
                 .addValue("title", "Transferred to " + stationCode).addValue("userId", user.userId()));
@@ -288,6 +324,7 @@ public class HouseAwbController {
             @RequestParam(required = false, defaultValue = "false") boolean unassigned,
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String scope,
+            @RequestParam(required = false) String workflowStatus,
             Authentication authentication
     ) {
         if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser)) {
@@ -314,6 +351,11 @@ public class HouseAwbController {
         else if ("import".equals(scope)) where.append(" and h.workflow_stage = 'IMPORT' ");
         else if ("warehouse".equals(scope)) where.append(" and h.workflow_stage = 'WAREHOUSE' ");
         else if ("delivery".equals(scope)) where.append(" and h.workflow_stage = 'DELIVERY' ");
+
+        if (workflowStatus != null && !workflowStatus.isBlank()) {
+            where.append(" and h.workflow_status = :workflowStatus ");
+            params.addValue("workflowStatus", workflowStatus);
+        }
 
         if (masterAWBId != null && !masterAWBId.isBlank()) {
             where.append(" and h.master_awb_id = :masterAWBId::uuid ");
@@ -346,6 +388,6 @@ public class HouseAwbController {
         meta.put("limit", limit);
         meta.put("total", totalCount);
         meta.put("totalPages", (int) Math.ceil(totalCount / (double) limit));
-        return ResponseEntity.ok(Map.of("success", true, "data", items, "meta", meta));
+        List<Map<String, Object>> normalized = new ArrayList<>(); for (Map<String, Object> item : items) { Map<String, Object> m = new LinkedHashMap<>(item); normalizeHouseAwb(m); normalized.add(m); } return ResponseEntity.ok(Map.of("success", true, "data", normalized, "meta", meta));
     }
 }

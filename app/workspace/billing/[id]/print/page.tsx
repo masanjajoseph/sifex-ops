@@ -85,7 +85,8 @@ export default function BillingPrintPage() {
   }
 
   const rate = bill.exchangeRate || 2500;
-  const items: InvoiceItem[] = bill.billingCharges.map((c) => ({
+  const charges = Array.isArray((bill as any).billingCharges) ? (bill as any).billingCharges : Array.isArray((bill as any).charges) ? (bill as any).charges : [];
+  const items: InvoiceItem[] = charges.map((c: any) => ({
     product: c.description || c.type.replace(/_/g, " "),
     price: c.amount,
     qty: 1,

@@ -3,8 +3,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Plane, RefreshCw, Plus, Package, Weight, MapPin,
-  FileText, Link, Send, Clock, AlertCircle, CheckCircle, Printer
+  Plane, RefreshCw, Plus, Package, FileText, Send, Clock,
+  AlertCircle, CheckCircle, Printer, MapPin, Loader2,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { StatCard } from '@/components/ui/StatCard';
@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { FilterBar } from '@/components/ui/FilterBar';
 import { postWorkflowAction } from '@/lib/pwa/workflow-client';
+import { OUTBOX_SYNCED_EVENT } from '@/lib/pwa/outbox';
 
 interface MasterAWB {
   id: string;
@@ -33,22 +34,48 @@ interface MasterAWB {
 
 interface DashboardStats {
   acceptedCount: number;
-  assignedCount: number;
-  manifestedCount: number;
   loadedCount: number;
+  manifestedCount: number;
   departedCount: number;
   inTransitCount: number;
   flightsToday: number;
 }
 
+interface QuickAction {
+  label: string;
+  icon: any;
+  variant: 'default' | 'outline' | 'destructive';
+  action: string;
+}
+
+// The five operational steps shown to users. Older database statuses are mapped
+// onto the nearest step so legacy shipments remain visible and recoverable.
 const WORKFLOW_STEPS = [
   { key: 'ACCEPTED', label: 'Accepted', icon: CheckCircle },
-  { key: 'ASSIGNED', label: 'HAWBs Assigned', icon: Link },
-  { key: 'MANIFESTED', label: 'Manifested', icon: FileText },
   { key: 'LOADED', label: 'Loaded', icon: Package },
+  { key: 'MANIFESTED', label: 'Manifested', icon: FileText },
   { key: 'DEPARTED', label: 'Departed', icon: Plane },
   { key: 'IN_TRANSIT', label: 'In Transit', icon: Send },
 ];
+
+const stepKeyForStatus = (status: string) => {
+  switch (status) {
+    case 'VALIDATED':
+    case 'HAWB_GENERATED':
+    case 'LOADING':
+    case 'ASSIGNED':
+      return 'ACCEPTED';
+    case 'MAWB_ASSIGNED':
+      return 'LOADED';
+    case 'MANIFEST_CREATED':
+    case 'FLIGHT_ASSIGNED':
+      return 'MANIFESTED';
+    case 'DISPATCHED':
+      return 'DEPARTED';
+    default:
+      return status;
+  }
+};
 
 const statusVariant = (s: string) => {
   switch (s) {
@@ -64,85 +91,78 @@ const statusVariant = (s: string) => {
 const statusOptions = [
   { value: 'all', label: 'All Statuses' },
   { value: 'ACCEPTED', label: 'Accepted' },
-  { value: 'ASSIGNED', label: 'HAWBs Assigned' },
-  { value: 'MANIFESTED', label: 'Manifested' },
   { value: 'LOADED', label: 'Loaded' },
+  { value: 'MANIFESTED', label: 'Manifested' },
   { value: 'DEPARTED', label: 'Departed' },
+  { value: 'IN_TRANSIT', label: 'In Transit' },
 ];
 
-function QuickActionBar({ workflowStatus, cargoStatus, manifestNumber, onAction, actionError }: { workflowStatus: string; cargoStatus?: string | null; manifestNumber?: string | null; onAction: (action: string) => void; actionError?: string | null }) {
-  const actions: Record<string, { label: string; icon: any; variant: 'default' | 'outline' | 'destructive'; action: string }[]> = {
+function QuickActionBar({
+  workflowStatus,
+  onAction,
+  busyAction,
+  actionError,
+}: {
+  workflowStatus: string;
+  onAction: (action: string) => void;
+  busyAction?: string | null;
+  actionError?: string | null;
+}) {
+  const actions: Record<string, QuickAction[]> = {
     ACCEPTED: [
-      { label: 'Assign HAWBs', icon: Link, variant: 'default', action: 'ASSIGN_HAWB' },
+      { label: 'Loaded', icon: Package, variant: 'default', action: 'ASSIGN_HAWB' },
       { label: 'View Cargo', icon: Package, variant: 'outline', action: 'VIEW_CARGO' },
-    ],
-    ASSIGNED: [
-      { label: 'Generate Manifest', icon: FileText, variant: 'default', action: 'GENERATE_MANIFEST' },
-      { label: 'Complete Loading', icon: Package, variant: 'outline', action: 'COMPLETE_LOADING' },
-    ],
-    MANIFESTED: [
-      { label: 'Complete Loading', icon: Package, variant: 'default', action: 'COMPLETE_LOADING' },
-      { label: 'Depart Flight', icon: Plane, variant: 'default', action: 'DEPART_FLIGHT' },
-      { label: 'Print Manifest', icon: Printer, variant: 'outline', action: 'PRINT_MANIFEST' },
-    ],
-    DEPARTED: [
-      { label: 'Mark In Transit', icon: Send, variant: 'default', action: 'MARK_IN_TRANSIT' },
-      { label: 'View Timeline', icon: Clock, variant: 'outline', action: 'VIEW_TIMELINE' },
-    ],
-    DRAFT: [
-      { label: 'Edit Shipment', icon: FileText, variant: 'outline', action: 'EDIT_SHIPMENT' },
-      { label: 'Validate', icon: CheckCircle, variant: 'default', action: 'VALIDATE_SHIPMENT' },
-    ],
-    VALIDATED: [
-      { label: 'Generate HAWB', icon: FileText, variant: 'default', action: 'GENERATE_HAWB' },
-      { label: 'View Cargo', icon: Package, variant: 'outline', action: 'VIEW_CARGO' },
-    ],
-    HAWB_GENERATED: [
-      { label: 'Start Loading', icon: Package, variant: 'default', action: 'START_LOADING' },
-      { label: 'Assign HAWBs', icon: Link, variant: 'outline', action: 'ASSIGN_MAWB' },
-      { label: 'Print Label', icon: Package, variant: 'outline', action: 'PRINT_LABEL' },
-    ],
-    LOADING: [
-      { label: 'Loading View', icon: Package, variant: 'default', action: 'LOADING_VIEW' },
-      { label: 'Complete Loading', icon: CheckCircle, variant: 'default', action: 'COMPLETE_LOADING' },
     ],
     LOADED: [
-      { label: 'Generate Manifest', icon: FileText, variant: 'default', action: 'GENERATE_MANIFEST' },
-      { label: 'Depart Flight', icon: Plane, variant: 'default', action: 'DEPART_FLIGHT' },
+      { label: 'Manifested', icon: FileText, variant: 'default', action: 'GENERATE_MANIFEST' },
     ],
-    MAWB_ASSIGNED: [
-      { label: 'Generate Manifest', icon: FileText, variant: 'default', action: 'GENERATE_MANIFEST' },
-      { label: 'View Manifest', icon: FileText, variant: 'outline', action: 'VIEW_MANIFEST' },
-      { label: 'Print Manifest', icon: Package, variant: 'outline', action: 'PRINT_MANIFEST' },
-      { label: 'Verify Cargo', icon: Package, variant: 'outline', action: 'VERIFY_CARGO' },
+    MANIFESTED: [
+      { label: 'Departed', icon: Plane, variant: 'default', action: 'DEPART_FLIGHT' },
     ],
-    MANIFEST_CREATED: [
-      { label: 'View Manifest', icon: FileText, variant: 'outline', action: 'VIEW_MANIFEST' },
-      { label: 'Print Manifest', icon: Printer, variant: 'outline', action: 'PRINT_MANIFEST' },
-      { label: 'Assign Flight', icon: Plane, variant: 'default', action: 'ASSIGN_FLIGHT' },
-      { label: 'View Flight', icon: MapPin, variant: 'outline', action: 'VIEW_FLIGHT' },
-    ],
-    FLIGHT_ASSIGNED: [
-      { label: 'Dispatch Flight', icon: Send, variant: 'default', action: 'DISPATCH_FLIGHT' },
-      { label: 'View Manifest', icon: FileText, variant: 'outline', action: 'VIEW_MANIFEST' },
-    ],
-    DISPATCHED: [
-      { label: 'Track Flight', icon: MapPin, variant: 'outline', action: 'TRACK_FLIGHT' },
+    DEPARTED: [
+      { label: 'In Transit', icon: Send, variant: 'default', action: 'MARK_IN_TRANSIT' },
       { label: 'View Timeline', icon: Clock, variant: 'outline', action: 'VIEW_TIMELINE' },
     ],
     IN_TRANSIT: [
       { label: 'Track Flight', icon: MapPin, variant: 'outline', action: 'TRACK_FLIGHT' },
       { label: 'View Timeline', icon: Clock, variant: 'outline', action: 'VIEW_TIMELINE' },
     ],
+    // Legacy recovery actions for shipments created before the simplified chain.
+    ASSIGNED: [
+      { label: 'Loaded', icon: Package, variant: 'default', action: 'COMPLETE_LOADING' },
+    ],
+    VALIDATED: [
+      { label: 'Loaded', icon: Package, variant: 'default', action: 'ASSIGN_HAWB' },
+      { label: 'Generate HAWB', icon: FileText, variant: 'outline', action: 'GENERATE_HAWB' },
+      { label: 'View Cargo', icon: Package, variant: 'outline', action: 'VIEW_CARGO' },
+    ],
+    HAWB_GENERATED: [
+      { label: 'Loaded', icon: Package, variant: 'default', action: 'ASSIGN_HAWB' },
+      { label: 'Print Label', icon: Printer, variant: 'outline', action: 'PRINT_LABEL' },
+    ],
+    LOADING: [
+      { label: 'Loaded', icon: Package, variant: 'default', action: 'COMPLETE_LOADING' },
+    ],
+    MAWB_ASSIGNED: [
+      { label: 'Manifested', icon: FileText, variant: 'default', action: 'GENERATE_MANIFEST' },
+    ],
+    MANIFEST_CREATED: [
+      { label: 'Departed', icon: Plane, variant: 'default', action: 'DEPART_FLIGHT' },
+      { label: 'View Flight', icon: MapPin, variant: 'outline', action: 'VIEW_FLIGHT' },
+    ],
+    FLIGHT_ASSIGNED: [
+      { label: 'Departed', icon: Plane, variant: 'default', action: 'DEPART_FLIGHT' },
+    ],
+    DISPATCHED: [
+      { label: 'In Transit', icon: Send, variant: 'default', action: 'MARK_IN_TRANSIT' },
+    ],
+    DRAFT: [
+      { label: 'Edit Shipment', icon: FileText, variant: 'outline', action: 'EDIT_SHIPMENT' },
+      { label: 'Validate', icon: CheckCircle, variant: 'default', action: 'VALIDATE_SHIPMENT' },
+    ],
   };
 
-  const currentActions = (actions[workflowStatus] || []).filter(a => {
-    // Never offer a step that is already done: cargo/loading and manifesting can
-    // happen in either order, so gate the actions on the actual cargo state.
-    if (a.action === 'COMPLETE_LOADING' && cargoStatus === 'LOADED') return false;
-    if (a.action === 'GENERATE_MANIFEST' && manifestNumber) return false;
-    return true;
-  });
+  const currentActions = actions[workflowStatus] || [];
 
   if (currentActions.length === 0 && !actionError) return null;
 
@@ -151,18 +171,26 @@ function QuickActionBar({ workflowStatus, cargoStatus, manifestNumber, onAction,
       {currentActions.length > 0 && (
         <div className="flex items-center gap-2 px-5 py-2">
           <span className="mr-1 text-xs font-medium text-gray-500">Quick Actions:</span>
-          {currentActions.map((a) => (
-            <Button
-              key={a.action}
-              size="sm"
-              variant={a.variant}
-              className="h-7 text-xs"
-              onClick={(e) => { e.stopPropagation(); onAction(a.action); }}
-            >
-              <a.icon className="mr-1 h-3 w-3" />
-              {a.label}
-            </Button>
-          ))}
+          {currentActions.map((a) => {
+            const isBusy = busyAction === a.action;
+            return (
+              <Button
+                key={a.action}
+                size="sm"
+                variant={a.variant}
+                className="h-7 text-xs"
+                disabled={!!busyAction}
+                onClick={(e) => { e.stopPropagation(); onAction(a.action); }}
+              >
+                {isBusy ? (
+                  <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                ) : (
+                  <a.icon className="mr-1 h-3 w-3" />
+                )}
+                {isBusy ? 'Working…' : a.label}
+              </Button>
+            );
+          })}
         </div>
       )}
       {actionError && (
@@ -179,45 +207,92 @@ export default function ExportPage() {
   const router = useRouter();
   const [exports, setExports] = useState<MasterAWB[]>([]);
   const [stats, setStats] = useState<DashboardStats>({
-    acceptedCount: 0, assignedCount: 0, manifestedCount: 0,
-    loadedCount: 0, departedCount: 0, inTransitCount: 0, flightsToday: 0,
+    acceptedCount: 0, loadedCount: 0, manifestedCount: 0,
+    departedCount: 0, inTransitCount: 0, flightsToday: 0,
   });
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
+  const [actionLoading, setActionLoading] = useState<Record<string, string | null>>({});
 
   const [assignMawbId, setAssignMawbId] = useState<string | null>(null);
   const [assignMawbNumber, setAssignMawbNumber] = useState('');
-  const [availableHawbs, setAvailableHawbs] = useState<{ id: string; houseAWBNumber: string; trackingNumber: string; pieces: number; weight: number; description?: string | null }[]>([]);
+  const [availableHawbs, setAvailableHawbs] = useState<{
+    id: string; houseAWBNumber: string; trackingNumber: string;
+    pieces: number; weight: number; description?: string | null;
+  }[]>([]);
   const [assignSelected, setAssignSelected] = useState<string[]>([]);
   const [assignLoading, setAssignLoading] = useState(false);
   const [assignSaving, setAssignSaving] = useState(false);
   const [assignError, setAssignError] = useState('');
 
-  const fetchData = useCallback(async () => {
-    setIsLoading(true);
+  // Debounce the filter so each keystroke does not trigger a list request.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const fetchList = useCallback(async (signal?: AbortSignal, silent = false) => {
+    if (!silent) setIsLoading(true);
     try {
       const params = new URLSearchParams({ page: String(page), limit: '20', scope: 'export' });
-      if (search) params.set('search', search);
+      if (debouncedSearch) params.set('search', debouncedSearch);
       if (statusFilter !== 'all') params.set('status', statusFilter);
-      const [exportsRes, statsRes] = await Promise.all([
-        fetch(`/api/master-awbs?${params}`),
-        fetch('/api/dashboard/export'),
-      ]);
-      if (exportsRes.ok) { const j = await exportsRes.json(); setExports(j.data || []); setTotalPages(j.meta?.totalPages || 1); setTotal(j.meta?.total || 0); }
-      if (statsRes.ok) { const j = await statsRes.json(); if (j.success) setStats(j.data); }
-    } catch {
-      setExports([]);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [page, search, statusFilter]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+      const res = await fetch(`/api/master-awbs?${params}`, { signal, cache: 'no-store' });
+      if (res.ok) {
+        const j = await res.json();
+        setExports(j.data || []);
+        setTotalPages(j.meta?.totalPages || 1);
+        setTotal(j.meta?.total || 0);
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      if (!silent) setExports([]);
+    } finally {
+      if (!signal?.aborted && !silent) setIsLoading(false);
+    }
+  }, [page, debouncedSearch, statusFilter]);
+
+  const fetchStats = useCallback(async () => {
+    try {
+      const res = await fetch('/api/dashboard/export', { cache: 'no-store' });
+      if (!res.ok) return;
+      const j = await res.json();
+      if (j.success) setStats(j.data);
+    } catch {
+      // Stats are secondary; keep the last known values if the request fails.
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchList(controller.signal);
+    return () => controller.abort();
+  }, [fetchList]);
+
+  useEffect(() => {
+    void fetchStats();
+  }, [fetchStats]);
+
+  const refresh = useCallback((silent = true) => {
+    void fetchList(undefined, silent);
+    void fetchStats();
+  }, [fetchList, fetchStats]);
+
+  useEffect(() => {
+    const onSynced = () => refresh(true);
+    window.addEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+  }, [refresh]);
 
   const openAssign = async (mawbId: string, mawbNumber: string) => {
     setAssignMawbId(mawbId);
@@ -226,19 +301,36 @@ export default function ExportPage() {
     setAssignError('');
     setAssignLoading(true);
     try {
-      const res = await fetch('/api/house-awbs?unassigned=true&scope=export&limit=100', { cache: 'no-store' });
-      if (!res.ok) throw new Error('Failed to load House AWBs');
+      const params = new URLSearchParams({
+        unassigned: 'true',
+        scope: 'export',
+        workflowStatus: 'ACCEPTED',
+        limit: '100',
+      });
+      const res = await fetch(`/api/house-awbs?${params}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('Failed to load accepted House AWBs');
       const json = await res.json();
-      setAvailableHawbs(json.data || []);
+      const rows = json.data || [];
+      setAvailableHawbs(rows);
+      setAssignSelected(rows.map((h: { id: string }) => h.id));
     } catch (e) {
-      setAssignError(e instanceof Error ? e.message : 'Failed to load House AWBs');
+      setAssignError(e instanceof Error ? e.message : 'Failed to load accepted House AWBs');
     } finally {
       setAssignLoading(false);
     }
   };
 
+  const closeAssign = () => {
+    if (assignSaving) return;
+    setAssignMawbId(null);
+  };
+
   const submitAssign = async () => {
     if (!assignMawbId || assignSelected.length === 0) return;
+    if (assignSelected.length !== availableHawbs.length) {
+      setAssignError('Select all accepted House AWBs to complete loading.');
+      return;
+    }
     setAssignSaving(true);
     setAssignError('');
     try {
@@ -249,59 +341,68 @@ export default function ExportPage() {
         metadata: { hawbIds: assignSelected },
       });
       if (!result.ok) {
-        throw new Error(result.error || 'Failed to assign House AWBs');
+        throw new Error(result.error || 'Failed to load House AWBs');
       }
       setAssignMawbId(null);
-      if (!result.queued) fetchData();
+      if (!result.queued) refresh();
     } catch (e) {
-      setAssignError(e instanceof Error ? e.message : 'Failed to assign House AWBs');
+      setAssignError(e instanceof Error ? e.message : 'Failed to load House AWBs');
     } finally {
       setAssignSaving(false);
     }
   };
 
-  const handleQuickAction = async (action: string, mawbId: string, currentStatus: string) => {
+  const handleQuickAction = async (action: string, mawbId: string) => {
+    if (actionLoading[mawbId]) return;
     setActionErrors(prev => ({ ...prev, [mawbId]: '' }));
+
     if (action === 'ASSIGN_HAWB') {
       const mawb = exports.find(e => e.id === mawbId);
-      openAssign(mawbId, mawb?.awbNumber || '');
+      await openAssign(mawbId, mawb?.awbNumber || '');
       return;
     }
+
     const navActions: Record<string, () => void> = {
       EDIT_SHIPMENT: () => router.push(`/workspace/master-awb/${mawbId}?edit=true`),
       VIEW_CARGO: () => router.push(`/workspace/master-awb/${mawbId}`),
-      VIEW_MANIFEST: () => router.push(`/workspace/manifests?mawb=${mawbId}`),
+      GENERATE_HAWB: () => router.push(`/workspace/house-awb/new?mawbId=${mawbId}`),
       PRINT_HAWB: () => window.open(`/workspace/house-awb/${mawbId}/print`, '_blank'),
       PRINT_LABEL: () => window.open(`/workspace/master-awb/${mawbId}/label`, '_blank'),
-      PRINT_MANIFEST: () => window.open(`/workspace/manifests/${mawbId}/print`, '_blank'),
-      VIEW_FLIGHT: () => router.push(`/workspace/flights`),
+      VIEW_FLIGHT: () => router.push('/workspace/flights'),
       TRACK_FLIGHT: () => router.push(`/workspace/tracking?awb=${mawbId}`),
       VIEW_TIMELINE: () => router.push(`/workspace/master-awb/${mawbId}?tab=timeline`),
-      LOADING_VIEW: () => router.push(`/workspace/master-awb/${mawbId}?tab=loading`),
     };
-    if (navActions[action]) { navActions[action](); return; }
+    if (navActions[action]) {
+      navActions[action]();
+      return;
+    }
+
+    setActionLoading(prev => ({ ...prev, [mawbId]: action }));
     try {
       const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId: mawbId, action });
       if (result.ok) {
-        if (!result.queued) {
-          fetchData();
-          router.refresh();
-        }
+        if (!result.queued) refresh();
       } else {
         setActionErrors(prev => ({ ...prev, [mawbId]: result.error || 'Action failed' }));
       }
-    } catch (e) { setActionErrors(prev => ({ ...prev, [mawbId]: 'Network error' })); }
+    } catch {
+      setActionErrors(prev => ({ ...prev, [mawbId]: 'Network error' }));
+    } finally {
+      setActionLoading(prev => ({ ...prev, [mawbId]: null }));
+    }
   };
+
+  const allAcceptedSelected = availableHawbs.length > 0 && assignSelected.length === availableHawbs.length;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Export Operations"
-        description="Manage export shipments and air waybill documentation"
+        description="Manage the export pipeline from accepted cargo to in-transit shipments"
         breadcrumbs={[{ label: 'Workspace', href: '/workspace' }, { label: 'Export Operations' }]}
         action={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={fetchData}>
+            <Button variant="outline" size="sm" onClick={() => refresh(false)}>
               <RefreshCw className="mr-1 h-4 w-4" /> Refresh
             </Button>
             <Button variant="outline" size="sm" onClick={() => router.push('/workspace/export/new?mode=hawb')}>
@@ -314,11 +415,12 @@ export default function ExportPage() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard label="Accepted" value={stats.acceptedCount} icon={<CheckCircle className="h-5 w-5" />} />
-        <StatCard label="HAWBs Assigned" value={stats.assignedCount} icon={<Link className="h-5 w-5" />} />
-        <StatCard label="Manifested" value={stats.manifestedCount} icon={<FileText className="h-5 w-5" />} />
         <StatCard label="Loaded" value={stats.loadedCount} icon={<Package className="h-5 w-5" />} />
+        <StatCard label="Manifested" value={stats.manifestedCount} icon={<FileText className="h-5 w-5" />} />
+        <StatCard label="Departed" value={stats.departedCount} icon={<Plane className="h-5 w-5" />} />
+        <StatCard label="In Transit" value={stats.inTransitCount} icon={<Send className="h-5 w-5" />} />
         <StatCard label="Flights Today" value={stats.flightsToday} icon={<Plane className="h-5 w-5" />} />
       </div>
 
@@ -327,7 +429,7 @@ export default function ExportPage() {
           <SearchInput
             placeholder="Search by AWB, tracking, sender, receiver..."
             value={search}
-            onChange={(v) => { setSearch(v); setPage(1); }}
+            onChange={setSearch}
             className="max-w-md"
           />
           <FilterBar
@@ -362,8 +464,7 @@ export default function ExportPage() {
         <div className="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="divide-y divide-gray-100 dark:divide-gray-800">
             {exports.map((e) => {
-              const stepIx = WORKFLOW_STEPS.findIndex(s => s.key === e.workflowStatus);
-              const isDispatched = e.workflowStatus === 'DISPATCHED';
+              const stepIx = WORKFLOW_STEPS.findIndex(s => s.key === stepKeyForStatus(e.workflowStatus));
               return (
                 <div key={e.id}>
                   <div
@@ -386,7 +487,7 @@ export default function ExportPage() {
                                     <Icon className="h-2.5 w-2.5" />
                                   </div>
                                   {i < WORKFLOW_STEPS.length - 1 && (
-                                    <div className={`mx-0.5 h-0.5 w-2 ${isComplete ? 'bg-green-400' : isCurrent && i === stepIx ? 'bg-blue-400' : 'bg-gray-200 dark:bg-gray-700'}`} />
+                                    <div className={`mx-0.5 h-0.5 w-2 ${isComplete ? 'bg-green-400' : isCurrent ? 'bg-blue-400' : 'bg-gray-200 dark:bg-gray-700'}`} />
                                   )}
                                 </div>
                               );
@@ -406,10 +507,15 @@ export default function ExportPage() {
                       <span className="text-xs text-gray-400">
                         {new Date(e.createdAt).toLocaleDateString()}
                       </span>
-                      <StatusBadge status={isDispatched ? 'info' : statusVariant(e.workflowStatus || e.cargoStatus)} label={(e.workflowStatus || e.cargoStatus).replace(/_/g, ' ')} />
+                      <StatusBadge status={statusVariant(e.workflowStatus || e.cargoStatus)} label={(e.workflowStatus || e.cargoStatus).replace(/_/g, ' ')} />
                     </div>
                   </div>
-                  <QuickActionBar workflowStatus={e.workflowStatus} cargoStatus={(e as any).cargoStatus} manifestNumber={(e as any).manifestNumber} onAction={(action) => handleQuickAction(action, e.id, e.workflowStatus)} actionError={actionErrors[e.id]} />
+                  <QuickActionBar
+                    workflowStatus={e.workflowStatus}
+                    busyAction={actionLoading[e.id]}
+                    actionError={actionErrors[e.id]}
+                    onAction={(action) => handleQuickAction(action, e.id)}
+                  />
                 </div>
               );
             })}
@@ -431,37 +537,48 @@ export default function ExportPage() {
           <div className="w-full max-w-2xl rounded-xl bg-white shadow-xl dark:bg-gray-900">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4 dark:border-gray-700">
               <div>
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Assign House AWBs</h3>
+                <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Load Accepted House AWBs</h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400">MAWB {assignMawbNumber}</p>
               </div>
-              <button onClick={() => setAssignMawbId(null)} className="text-xs text-gray-400 hover:text-gray-600">
+              <button
+                onClick={closeAssign}
+                disabled={assignSaving}
+                className="text-xs text-gray-400 hover:text-gray-600 disabled:opacity-50"
+              >
                 Close
               </button>
             </div>
 
             <div className="max-h-80 overflow-y-auto px-5 py-4">
               {assignLoading ? (
-                <p className="py-6 text-center text-sm text-gray-500">Loading House AWBs…</p>
+                <p className="py-6 text-center text-sm text-gray-500">Loading accepted House AWBs…</p>
               ) : availableHawbs.length === 0 ? (
                 <p className="py-6 text-center text-sm text-gray-500">
-                  No unassigned House AWBs. Create HAWBs first.
+                  No accepted House AWBs are waiting to be loaded. Create HAWBs first.
                 </p>
               ) : (
                 <>
                   <label className="mb-3 flex items-center gap-2 border-b border-gray-100 pb-3 text-sm font-medium text-gray-700 dark:border-gray-800 dark:text-gray-300">
                     <input
                       type="checkbox"
-                      checked={assignSelected.length === availableHawbs.length}
+                      checked={allAcceptedSelected}
+                      disabled={assignSaving}
                       onChange={e => setAssignSelected(e.target.checked ? availableHawbs.map(h => h.id) : [])}
                     />
-                    Select all ({availableHawbs.length})
+                    Select all accepted HAWBs ({availableHawbs.length})
                   </label>
+                  {!allAcceptedSelected && (
+                    <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">
+                      Select every accepted HAWB to complete loading.
+                    </p>
+                  )}
                   <div className="space-y-2">
                     {availableHawbs.map(h => (
                       <label key={h.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-100 px-3 py-2 text-sm hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/50">
                         <input
                           type="checkbox"
                           checked={assignSelected.includes(h.id)}
+                          disabled={assignSaving}
                           onChange={e => setAssignSelected(prev =>
                             e.target.checked ? [...prev, h.id] : prev.filter(id => id !== h.id)
                           )}
@@ -482,11 +599,15 @@ export default function ExportPage() {
             </div>
 
             <div className="flex items-center justify-between border-t border-gray-200 px-5 py-3 dark:border-gray-700">
-              <span className="text-xs text-gray-500 dark:text-gray-400">{assignSelected.length} selected</span>
+              <span className="text-xs text-gray-500 dark:text-gray-400">{assignSelected.length} of {availableHawbs.length} selected</span>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => setAssignMawbId(null)}>Cancel</Button>
-                <Button size="sm" onClick={submitAssign} disabled={assignSaving || assignSelected.length === 0}>
-                  {assignSaving ? 'Assigning…' : 'Assign HAWBs'}
+                <Button variant="outline" size="sm" onClick={closeAssign} disabled={assignSaving}>Cancel</Button>
+                <Button size="sm" onClick={submitAssign} disabled={assignSaving || !allAcceptedSelected}>
+                  {assignSaving ? (
+                    <><Loader2 className="mr-1 h-3 w-3 animate-spin" /> Loading…</>
+                  ) : (
+                    'Load HAWBs'
+                  )}
                 </Button>
               </div>
             </div>

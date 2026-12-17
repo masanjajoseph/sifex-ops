@@ -33,6 +33,18 @@ const emptyFreightRate = (): FreightRate => ({
   isActive: true,
 });
 
+interface Airline {
+  id: string;
+  name: string;
+  iataCode: string;
+  icaoCode: string;
+  status: string;
+  standardRate: number;
+  premiumRate: number;
+}
+
+const emptyAirline = () => ({ name: '', iataCode: '', icaoCode: '', status: 'ACTIVE', standardRate: 0, premiumRate: 0 });
+
 export default function SettingsPage() {
   const { data: session } = useSession();
   const canUpdate = !!(
@@ -67,6 +79,8 @@ export default function SettingsPage() {
   const [exExchangeRate, setExExchangeRate] = useState(0);
   const [exSource, setExSource] = useState('manual');
   const [exSaved, setExSaved] = useState(false);
+  const [exFetching, setExFetching] = useState(false);
+  const [exFetchError, setExFetchError] = useState('');
   const [exchangeSaving, setExchangeSaving] = useState(false);
   const [exchangeRefreshing, setExchangeRefreshing] = useState(false);
 
@@ -75,6 +89,12 @@ export default function SettingsPage() {
   const [editingFr, setEditingFr] = useState<string | undefined>(undefined);
   const [frForm, setFrForm] = useState<FreightRate>(emptyFreightRate());
   const [frSaving, setFrSaving] = useState(false);
+
+  const [airlines, setAirlines] = useState<Airline[]>([]);
+  const [showAirlineForm, setShowAirlineForm] = useState(false);
+  const [airlineForm, setAirlineForm] = useState(emptyAirline());
+  const [airlineSaving, setAirlineSaving] = useState(false);
+  const [airlineError, setAirlineError] = useState('');
   const [freightRefreshing, setFreightRefreshing] = useState(false);
   const [deletingFreightRateId, setDeletingFreightRateId] = useState<string | null>(null);
 
@@ -120,6 +140,15 @@ export default function SettingsPage() {
     } catch {}
   }, []);
 
+  const loadAirlines = useCallback(async () => {
+    try {
+      const res = await fetch('/api/airlines');
+      if (!res.ok) return;
+      const json = await res.json();
+      setAirlines(json.data || []);
+    } catch {}
+  }, []);
+
   const loadAWBTypes = useCallback(async () => {
     try {
       const res = await fetch('/api/awb-types');
@@ -149,7 +178,7 @@ export default function SettingsPage() {
     } catch {}
   }, []);
 
-  useEffect(() => { loadSettings(); loadStations(); loadFreightRates(); loadExchangeRates(); loadAWBTypes(); loadCurrencies(); }, [loadSettings, loadStations, loadFreightRates, loadExchangeRates, loadAWBTypes, loadCurrencies]);
+  useEffect(() => { loadSettings(); loadStations(); loadFreightRates(); loadExchangeRates(); loadAWBTypes(); loadCurrencies(); loadAirlines(); }, [loadSettings, loadStations, loadFreightRates, loadExchangeRates, loadAWBTypes, loadCurrencies, loadAirlines]);
 
   const persistSettings = async (section: string, changes: Record<string, unknown>): Promise<boolean> => {
     setSavedSection(null);
@@ -235,6 +264,34 @@ export default function SettingsPage() {
     setExchangeRefreshing(false);
   };
 
+  const handleFetchExchangeRates = async () => {
+    setExFetching(true);
+    setExFetchError('');
+    try {
+      const res = await fetch('/api/exchange-rates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'fetch' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.success === false) {
+        setExFetchError(json?.error || 'Failed to fetch live rate');
+        return;
+      }
+      const rates = json?.data?.rates || {};
+      setExCurrency(rates.currency || 'TZS');
+      setExRate(typeof rates.rate === 'number' ? rates.rate : 1);
+      setExExchangeRate(typeof rates.exchangeRate === 'number' ? rates.exchangeRate : (typeof rates.usdToTzs === 'number' ? rates.usdToTzs : 0));
+      setExSource(json?.data?.source || 'BOT');
+      setExSaved(true);
+      setTimeout(() => setExSaved(false), 3000);
+    } catch {
+      setExFetchError('Failed to fetch live rate');
+    } finally {
+      setExFetching(false);
+    }
+  };
+
   const handleRefreshFreightRates = async () => {
     setFreightRefreshing(true);
     await loadFreightRates();
@@ -291,6 +348,30 @@ export default function SettingsPage() {
       await fetch(`/api/freight-rates/${id}`, { method: 'DELETE' });
       loadFreightRates();
     } catch {} finally { setDeletingFreightRateId(null); }
+  };
+
+  const handleSaveAirline = async () => {
+    setAirlineSaving(true);
+    setAirlineError('');
+    try {
+      const res = await fetch('/api/airlines', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(airlineForm),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.success === false) {
+        setAirlineError(json?.error || 'Failed to save airline');
+        return;
+      }
+      setShowAirlineForm(false);
+      setAirlineForm(emptyAirline());
+      await loadAirlines();
+    } catch {
+      setAirlineError('Failed to save airline');
+    } finally {
+      setAirlineSaving(false);
+    }
   };
 
   return (
@@ -434,6 +515,7 @@ export default function SettingsPage() {
           </h3>
           <div className="flex items-center gap-2">
             {exSaved && <span className="flex items-center gap-1 text-xs text-green-600"><CheckCircle2 className="h-3 w-3" /> Saved</span>}
+            <Button variant="outline" size="sm" onClick={handleFetchExchangeRates} disabled={exFetching}><RefreshCw className={`mr-1 h-3 w-3 ${exFetching ? 'animate-spin' : ''}`} /> {exFetching ? 'Fetching...' : 'Fetch Live (BOT)'}</Button>
             <Button variant="outline" size="sm" onClick={handleRefreshExchangeRates} disabled={exchangeRefreshing}><RefreshCw className="mr-1 h-3 w-3" /> {exchangeRefreshing ? 'Refreshing...' : 'Refresh'}</Button>
             <Button size="sm" onClick={handleSaveExchangeRates} disabled={exchangeSaving}><Save className="mr-1 h-3 w-3" /> {exchangeSaving ? 'Saving...' : 'Save'}</Button>
           </div>
@@ -454,7 +536,8 @@ export default function SettingsPage() {
             <Input type="number" step="any" min="0" value={exExchangeRate || ''} onChange={e => setExExchangeRate(parseFloat(e.target.value) || 0)} className="h-8 text-sm" />
           </div>
         </div>
-        <p className="mt-2 text-xs text-gray-400">Rate: {exRate} USD | 1 USD = {exExchangeRate} {exCurrency}</p>
+        <p className="mt-2 text-xs text-gray-400">Rate: {exRate} USD | 1 USD = {exExchangeRate} {exCurrency} {exSource ? `| Source: ${exSource}` : ''}</p>
+        {exFetchError && <p className="mt-1 text-xs text-red-600">{exFetchError}</p>}
       </div>
 
       {/* Freight Rate Management */}
@@ -551,6 +634,98 @@ export default function SettingsPage() {
                   </tr>
                 ))
               )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Airlines */}
+      <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-white">
+            <Plane className="h-4 w-4 text-indigo-500" />
+            Airlines
+          </h3>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={loadAirlines}><RefreshCw className="mr-1 h-3 w-3" /> Refresh</Button>
+            {canUpdate && (
+              <Button size="sm" onClick={() => { setAirlineForm(emptyAirline()); setAirlineError(''); setShowAirlineForm(true); }}>
+                <Plus className="mr-1 h-3 w-3" /> Add Airline
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {showAirlineForm && canUpdate && (
+          <div className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-800 dark:bg-indigo-950/30">
+            <div className="mb-3 flex items-center justify-between">
+              <h4 className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">Add Airline</h4>
+              <button onClick={() => setShowAirlineForm(false)} className="text-gray-400 hover:text-gray-600"><X className="h-4 w-4" /></button>
+            </div>
+            {airlineError && <p className="mb-2 text-xs text-red-600">{airlineError}</p>}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Name</Label>
+                <Input value={airlineForm.name} onChange={e => setAirlineForm({ ...airlineForm, name: e.target.value })} placeholder="e.g. Ethiopian Airlines" className="h-8 text-sm" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">IATA Code</Label>
+                <Input value={airlineForm.iataCode} onChange={e => setAirlineForm({ ...airlineForm, iataCode: e.target.value.toUpperCase() })} placeholder="e.g. ET" className="h-8 text-sm" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">ICAO Code</Label>
+                <Input value={airlineForm.icaoCode} onChange={e => setAirlineForm({ ...airlineForm, icaoCode: e.target.value.toUpperCase() })} placeholder="e.g. ETH" className="h-8 text-sm" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Standard Rate</Label>
+                <Input type="number" step="any" value={airlineForm.standardRate || ''} onChange={e => setAirlineForm({ ...airlineForm, standardRate: parseFloat(e.target.value) || 0 })} className="h-8 text-sm" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Premium Rate</Label>
+                <Input type="number" step="any" value={airlineForm.premiumRate || ''} onChange={e => setAirlineForm({ ...airlineForm, premiumRate: parseFloat(e.target.value) || 0 })} className="h-8 text-sm" />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Status</Label>
+                <select value={airlineForm.status} onChange={e => setAirlineForm({ ...airlineForm, status: e.target.value })} className="flex h-8 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white">
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="INACTIVE">INACTIVE</option>
+                </select>
+              </div>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setShowAirlineForm(false)}>Cancel</Button>
+              <Button size="sm" onClick={handleSaveAirline} disabled={airlineSaving}>{airlineSaving ? 'Saving...' : 'Save Airline'}</Button>
+            </div>
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-200 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:border-gray-700">
+                <th className="pb-2 pr-4">Name</th>
+                <th className="pb-2 pr-4">IATA</th>
+                <th className="pb-2 pr-4">ICAO</th>
+                <th className="pb-2 pr-4">Status</th>
+                <th className="pb-2 pr-4">Standard Rate</th>
+                <th className="pb-2">Premium Rate</th>
+              </tr>
+            </thead>
+            <tbody>
+              {airlines.length === 0 ? (
+                <tr><td colSpan={6} className="py-8 text-center text-gray-400">No airlines configured yet</td></tr>
+              ) : airlines.map((a) => (
+                <tr key={a.id} className="border-b border-gray-100 dark:border-gray-800">
+                  <td className="py-2 pr-4 font-medium text-gray-900 dark:text-white">{a.name}</td>
+                  <td className="py-2 pr-4">{a.iataCode}</td>
+                  <td className="py-2 pr-4">{a.icaoCode}</td>
+                  <td className="py-2 pr-4">
+                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${a.status === 'ACTIVE' ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400' : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'}`}>{a.status}</span>
+                  </td>
+                  <td className="py-2 pr-4">{a.standardRate}</td>
+                  <td className="py-2">{a.premiumRate}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

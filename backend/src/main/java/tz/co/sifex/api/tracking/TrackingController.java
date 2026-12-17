@@ -1,6 +1,5 @@
 package tz.co.sifex.api.tracking;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -10,8 +9,7 @@ import tz.co.sifex.api.security.AuthenticatedUser;
 import java.util.*;
 
 /** Public number/barcode tracking and authenticated event history. */
-@RestController @RequestMapping("/api/v2/tracking") @ConditionalOnBean(NamedParameterJdbcTemplate.class)
-public class TrackingController {
+@RestController @RequestMapping("/api/v2/tracking") public class TrackingController {
     private final NamedParameterJdbcTemplate jdbc; public TrackingController(NamedParameterJdbcTemplate jdbc){this.jdbc=jdbc;}
     @GetMapping public ResponseEntity<?> lookup(@RequestParam(required=false)String number,@RequestParam(required=false)String barcode){
         String query=string(barcode)!=null?string(barcode):string(number);if(query==null)return bad("Query parameter 'number' or 'barcode' is required");
