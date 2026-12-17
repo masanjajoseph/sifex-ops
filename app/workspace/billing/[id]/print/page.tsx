@@ -46,6 +46,8 @@ interface BillingDetail {
   customer?: CustomerInfo | null;
   houseAWB?: {
     houseAWBNumber: string;
+    trackingNumber?: string;
+    description?: string;
     chargeableWeight: number;
     freightRate: number;
     shipper: CustomerInfo;
@@ -87,9 +89,11 @@ export default function BillingPrintPage() {
   }
 
   const rate = bill.exchangeRate || 2500;
+  const cargo = bill.houseAWB;
+  const tracking = [cargo?.trackingNumber || cargo?.houseAWBNumber, cargo?.masterAWB?.awbNumber].filter(Boolean).join(' - ');
   const charges = Array.isArray((bill as any).billingCharges) ? (bill as any).billingCharges : Array.isArray((bill as any).charges) ? (bill as any).charges : [];
   const items: InvoiceItem[] = charges.map((c: any) => ({
-    product: c.description || c.type.replace(/_/g, " "),
+    product: cargo?.description ? [cargo.description, tracking && `(${tracking})`].filter(Boolean).join(" ") : c.description || c.type.replace(/_/g, ' '),
     price: c.amount,
     qty: 1,
     total: c.amount,
@@ -179,7 +183,7 @@ export default function BillingPrintPage() {
             {downloading ? 'Downloading…' : 'Download PDF'}
           </button>
         </div>
-        <div>
+        <div data-invoice-ready>
           <EnterpriseInvoice data={invoiceData} hideActions colors={{ primary: '#d00020', secondary: '#100030', accent: '#F5F5F5' }} />
         </div>
       </div>

@@ -193,12 +193,11 @@ export default function BillingDetailPage() {
   if (!bill) return null;
 
   const rate = bill.exchangeRate || 2500;
-  const cargoDesc = bill.houseAWB?.description || '';
-  const hwbTrk = bill.houseAWB?.trackingNumber || bill.houseAWB?.houseAWBNumber || '';
-  const mawbNum = bill.houseAWB?.masterAWB?.awbNumber || '';
+  const cargo = bill.houseAWB;
+  const tracking = [cargo?.trackingNumber || cargo?.houseAWBNumber, cargo?.masterAWB?.awbNumber].filter(Boolean).join(' - ');
   const charges = Array.isArray((bill as any).billingCharges) ? (bill as any).billingCharges : Array.isArray((bill as any).charges) ? (bill as any).charges : [];
   const items: InvoiceItem[] = charges.map((c: any) => ({
-    product: cargoDesc ? `${cargoDesc} (${hwbTrk} - ${mawbNum})` : c.description || c.type.replace(/_/g, ' '),
+    product: cargo?.description ? [cargo.description, tracking && `(${tracking})`].filter(Boolean).join(" ") : c.description || c.type.replace(/_/g, ' '),
     price: c.amount,
     qty: 1,
     total: c.amount,

@@ -392,7 +392,7 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
 
           {/* Table + Totals */}
           <div className="flex-1 min-w-0">
-            <table className="w-full text-sm border-collapse">
+            <table className="w-full text-sm border-collapse [&_th]:pl-2 [&_th:first-child]:pl-0 [&_td]:pl-2 [&_td:first-child]:pl-0 [&_td:first-child]:break-words">
               <thead>
                 <tr
                   className="border-b-2"
@@ -405,25 +405,25 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
                     PRODUCT
                   </th>
                   <th
-                    className="text-right py-2.5 font-bold uppercase tracking-wider text-xs"
+                    className="text-right py-2.5 font-bold uppercase text-[11px] whitespace-nowrap"
                     style={{ color: colors.primary }}
                   >
                     PRICE (USD)
                   </th>
                   <th
-                    className="text-right py-2.5 font-bold uppercase tracking-wider text-xs"
+                    className="text-right py-2.5 font-bold uppercase text-[11px] whitespace-nowrap"
                     style={{ color: colors.primary }}
                   >
                     PRICE (TZS)
                   </th>
                   <th
-                    className="text-right py-2.5 font-bold uppercase tracking-wider text-xs"
+                    className="text-right py-2.5 font-bold uppercase text-[11px] whitespace-nowrap"
                     style={{ color: colors.primary }}
                   >
                     QTY
                   </th>
                   <th
-                    className="text-right py-2.5 font-bold uppercase tracking-wider text-xs"
+                    className="text-right py-2.5 font-bold uppercase text-[11px] whitespace-nowrap"
                     style={{ color: colors.primary }}
                   >
                     TOTAL (TZS)
@@ -645,9 +645,7 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
           .flex-col {
             flex-direction: column !important;
           }
-          .items-center {
-            align-items: stretch !important;
-          }
+
           .w-\\[210mm\\] {
             width: 100% !important;
             max-width: 210mm !important;
