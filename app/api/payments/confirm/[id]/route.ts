@@ -1,3 +1,4 @@
+import { compare } from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -22,7 +23,7 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
 
   const { id } = await params;
   const body = await req.json();
-  const { paymentMethod, reference } = body;
+  const { paymentMethod, reference, pin } = body;
 
   const validManualMethods = ["LIPA_NAMBA", "BANK", "CASH"];
   if (!validManualMethods.includes(paymentMethod)) {
@@ -32,10 +33,19 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
   if (isSpringApiEnabled()) {
     const spring = await springApiFetch(`/api/v2/billing/${id}/pay`, {
       method: "POST",
-      body: JSON.stringify({ status: "paid", paymentMethod, reference }),
+      body: JSON.stringify({ status: "paid", paymentMethod, reference, pin }),
       user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
     });
     return NextResponse.json(spring.data, { status: spring.status });
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id, deletedAt: null },
+    select: { signaturePin: true },
+  });
+  if (!user?.signaturePin) return apiError(new Error("Set your signature PIN in Profile first"), 400);
+  if (typeof pin !== "string" || !/^\d{4,10}$/.test(pin) || !(await compare(pin, user.signaturePin))) {
+    return apiError(new Error("Invalid PIN"), 403);
   }
 
   const record = await prisma.billingRecord.findUnique({ where: { id, deletedAt: null } });
@@ -55,30 +65,40 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
     ? snapshotRate
     : settings?.exchangeRate || 1;
 
-  await prisma.payment.create({
-    data: {
-      billingRecordId: id,
-      amount: paidAmount,
-      currency: record.currency,
-      paymentMethod,
-      reference: reference || `${paymentMethod}-${Date.now()}`,
-      exchangeRate,
-      processedById: session.user.id,
-      paymentDate: new Date(),
-    },
+  const balance = paidAmount - record.paidAmount;
+  if (balance <= 0 || ["PAID", "CREDITED", "REFUNDED"].includes(record.status)) {
+    return apiError(new Error("Invoice is already settled or refunded"), 409);
+  }
+  const settled = await prisma.$transaction(async tx => {
+    const result = await tx.billingRecord.updateMany({
+      where: { id, deletedAt: null, status: record.status, paidAmount: record.paidAmount, totalAmount: paidAmount, signedById: record.signedById },
+      data: {
+        status: "PAID",
+        signedById: record.signedById ?? session.user.id,
+        signedAt: record.signedAt ?? new Date(),
+        paidAmount,
+        remainingAmount: 0,
+        fullyPaidAt: new Date(),
+        firstPaymentAt: record.firstPaymentAt || new Date(),
+        lastPaymentAt: new Date(),
+      },
+    });
+    if (!result.count) return false;
+    await tx.payment.create({
+      data: {
+        billingRecordId: id,
+        amount: balance,
+        currency: record.currency,
+        paymentMethod,
+        reference: reference || `${paymentMethod}-${Date.now()}`,
+        exchangeRate,
+        processedById: session.user.id,
+        paymentDate: new Date(),
+      },
+    });
+    return true;
   });
-
-  await prisma.billingRecord.update({
-    where: { id },
-    data: {
-      status: "PAID",
-      paidAmount,
-      remainingAmount: 0,
-      fullyPaidAt: new Date(),
-      firstPaymentAt: record.firstPaymentAt || new Date(),
-      lastPaymentAt: new Date(),
-    },
-  });
+  if (!settled) return apiError(new Error("Invoice changed. Please refresh."), 409);
 
   if (record.houseAWBId) {
     await prisma.houseAWB.update({
@@ -174,7 +194,7 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
       entityId: id,
       eventType: "PAYMENT",
       status: "PAID",
-      title: `Manual payment of ${paidAmount} ${record.currency} via ${paymentMethod} confirmed by ${session.user.name || session.user.email}`,
+      title: `Manual payment of ${balance} ${record.currency} via ${paymentMethod} confirmed by ${session.user.name || session.user.email}`,
       userId: session.user.id!,
       createdAt: new Date(),
     },

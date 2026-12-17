@@ -2,6 +2,8 @@ package tz.co.sifex.api;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(properties = {
 	// Keep the smoke test independent of a live database: the datasource and
@@ -15,6 +17,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 	"spring.jpa.open-in-view=false"
 })
 class SifexApiApplicationTests {
+	@MockitoBean
+	NamedParameterJdbcTemplate jdbc;
 
 	@Test
 	void contextLoads() {

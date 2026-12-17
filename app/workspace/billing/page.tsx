@@ -11,7 +11,8 @@ import { Button } from '@/components/ui/button';
 import { FilterBar } from '@/components/ui/FilterBar';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { BottomSheet } from '@/components/ui/BottomSheet';
-import { PinInput } from '@/components/ui/PinInput';
+import { PaymentPin } from './PaymentPin';
+import { canReceivePayment, receivePayment } from './payment';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 interface BillingRecord {
@@ -22,9 +23,10 @@ interface BillingRecord {
   totalAmount: number;
   currency: string;
   paidAmount: number;
+  signedById?: string | null;
+  payments: { paymentMethod: string }[];
   remainingAmount: number;
   billingCharges: Array<{ type: string; amount: number }>;
-  payments: Array<{ amount: number }>;
   createdAt: string;
   invoicedAt?: string;
   fullyPaidAt?: string;
@@ -72,7 +74,7 @@ export default function BillingPage() {
     totalCollected: 0, totalInvoiced: 0, totalRecords: 0,
   });
   const [isLoading, setIsLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState('WAITING_PAYMENT');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [payRecord, setPayRecord] = useState<BillingRecord | null>(null);
   const [payMethod, setPayMethod] = useState('CASH');
   const [payPin, setPayPin] = useState('');
@@ -83,7 +85,7 @@ export default function BillingPage() {
     setIsLoading(true);
     try {
       const params = new URLSearchParams({ limit: '50' });
-      if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (statusFilter !== 'all') params.set('status', statusFilter === 'WAITING_PAYMENT' ? 'WAITING_PAYMENT,UNPAID,INVOICED,PARTIAL_PAID' : statusFilter);
       const [recordsRes, statsRes] = await Promise.all([
         fetch(`/api/billing?${params}`),
         fetch('/api/dashboard/billing'),
@@ -97,40 +99,19 @@ export default function BillingPage() {
 
   const handleReceivePayment = async () => {
     if (!payRecord || paySaving) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setPayError('Payment confirmation requires an internet connection. Reconnect and try again.');
-      return;
-    }
     setPaySaving(true);
     setPayError('');
     try {
-      const signRes = await fetch(`/api/billing/${payRecord.id}/sign`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: payPin }),
-      });
-      if (!signRes.ok) {
-        const err = await signRes.json();
-        setPayError(err.error || 'Invalid PIN');
-        setPaySaving(false);
-        return;
-      }
-      const payRes = await fetch(`/api/payments/confirm/${payRecord.id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentMethod: payMethod, reference: `MANUAL-${Date.now()}` }),
-      });
-      if (!payRes.ok) {
-        const err = await payRes.json();
-        setPayError(err.error || 'Payment failed');
-      } else {
-        setPayRecord(null);
-        setPayPin('');
-        setPayMethod('CASH');
-        fetchRecords();
-      }
-    } catch { setPayError('Transaction failed'); }
-    setPaySaving(false);
+      await receivePayment(payRecord.id, payMethod, payPin);
+      setPayRecord(null);
+      setPayPin('');
+      setPayMethod('CASH');
+      await fetchRecords();
+    } catch (error) {
+      setPayError(error instanceof Error ? error.message : 'Transaction failed');
+    } finally {
+      setPaySaving(false);
+    }
   };
 
   return (
@@ -156,7 +137,7 @@ export default function BillingPage() {
           id: 'status', label: 'Status', options: statusOptions, value: statusFilter,
           onChange: (v) => setStatusFilter(v),
         }]}
-        onClearAll={() => setStatusFilter('WAITING_PAYMENT')}
+        onClearAll={() => setStatusFilter('all')}
       />
       {isLoading ? (
         <div className="space-y-3">
@@ -172,10 +153,10 @@ export default function BillingPage() {
         />
       ) : (
         <div className="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
-          <div className="grid grid-cols-8 gap-4 border-b border-gray-100 px-5 py-2 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:text-gray-400">
+          <div className="hidden xl:grid xl:grid-cols-[1fr_1fr_2fr_1fr_1fr_1fr_240px] gap-4 border-b border-gray-100 px-5 py-2 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:border-gray-800 dark:text-gray-400">
             <span>Invoice#</span>
             <span>HAWB</span>
-            <span className="col-span-2">Customer</span>
+            <span className="min-w-0 break-words">Customer</span>
             <span>Amount</span>
             <span>Date</span>
             <span className="text-center">Status</span>
@@ -185,7 +166,7 @@ export default function BillingPage() {
             {records.map((r) => (
               <div
                 key={r.id}
-                className="grid cursor-pointer grid-cols-8 gap-4 px-5 py-3 transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                className="grid cursor-pointer grid-cols-2 xl:grid-cols-[1fr_1fr_2fr_1fr_1fr_1fr_240px] gap-4 px-5 py-3 transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
                 onClick={() => router.push(`/workspace/billing/${r.id}`)}
               >
                 <div><p className="text-sm text-gray-900 dark:text-white">#{r.id.slice(0, 8).toUpperCase()}</p></div>
@@ -193,7 +174,7 @@ export default function BillingPage() {
                   <p className="text-sm text-gray-900 dark:text-white">{r.houseAWB?.houseAWBNumber || '-'}</p>
                   {r.houseAWB?.masterAWB?.awbNumber && <p className="text-xs text-gray-400">{r.houseAWB.masterAWB.awbNumber}</p>}
                 </div>
-                <div className="col-span-2">
+                <div className="min-w-0 break-words">
                   <p className="text-sm font-medium text-gray-900 dark:text-white">{r.customer?.name ?? 'Unknown'}</p>
                   {r.customer?.phone && <p className="text-xs text-gray-500 dark:text-gray-400">{r.customer.phone}</p>}
                 </div>
@@ -204,11 +185,15 @@ export default function BillingPage() {
                 <div>
                   <p className="text-xs text-gray-500 dark:text-gray-400">{new Date(r.createdAt).toLocaleDateString()}</p>
                 </div>
-                <div className="flex items-center justify-center">
+                <div className="flex flex-wrap items-center gap-1 xl:flex-col xl:justify-center">
                   <StatusBadge status={statusVariant(r.status)} label={statusLabel(r.status)} />
+                  {Array.from(new Set((r.payments ?? []).map(p => p.paymentMethod))).map(method => (
+                    <StatusBadge key={method} status="info" label={method.replace(/_/g, ' ')} />
+                  ))}
+                  {r.signedById && <StatusBadge status="success" label="Signed" />}
                 </div>
-                <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
-                  {r.status === 'WAITING_PAYMENT' && (
+                <div className="col-span-2 flex flex-wrap items-center justify-end gap-1 xl:col-span-1" onClick={e => e.stopPropagation()}>
+                  {canReceivePayment(r) && (
                     <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => { setPayRecord(r); setPayMethod('CASH'); setPayPin(''); setPayError(''); }}>
                       <DollarSign className="mr-1 h-3 w-3" /> Receive Payment
                     </Button>
@@ -234,7 +219,7 @@ export default function BillingPage() {
           open={!!payRecord}
           onClose={() => { setPayRecord(null); setPayPin(''); setPayError(''); }}
           title="Receive Payment"
-          description={`${payRecord.customer?.name || 'Unknown'} • ${payRecord.currency} ${payRecord.totalAmount.toLocaleString()}`}
+          description={`${payRecord.customer?.name || 'Unknown'} • ${payRecord.currency} ${(payRecord.totalAmount - payRecord.paidAmount).toLocaleString()}`}
         >
           <div className="space-y-4">
             <div>
@@ -246,7 +231,7 @@ export default function BillingPage() {
                 <option value="LIPA_NAMBA">Lipa Namba</option>
               </select>
             </div>
-            <PinInput value={payPin} onChange={setPayPin} length={4} label="Signature PIN" error={!!payError} errorMessage={payError || undefined} disabled={paySaving} />
+            <PaymentPin value={payPin} onChange={setPayPin} error={payError} disabled={paySaving} />
             <Button className="w-full bg-[#d00020] text-white hover:bg-[#d00020]/90" onClick={handleReceivePayment} disabled={paySaving || payPin.length < 4}>
               {paySaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
               {paySaving ? 'Processing...' : 'Confirm Payment'}
@@ -259,7 +244,7 @@ export default function BillingPage() {
             <DialogHeader>
               <DialogTitle>Receive Payment</DialogTitle>
               <DialogDescription>
-                {payRecord?.customer?.name || 'Unknown'} &bull; {payRecord?.currency} {payRecord?.totalAmount.toLocaleString()}
+                {payRecord?.customer?.name || 'Unknown'} &bull; {payRecord?.currency} {(payRecord.totalAmount - payRecord.paidAmount).toLocaleString()}
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-4">
@@ -272,7 +257,7 @@ export default function BillingPage() {
                   <option value="LIPA_NAMBA">Lipa Namba</option>
                 </select>
               </div>
-              <PinInput value={payPin} onChange={setPayPin} length={4} label="Signature PIN" error={!!payError} errorMessage={payError || undefined} disabled={paySaving} />
+              <PaymentPin value={payPin} onChange={setPayPin} error={payError} disabled={paySaving} />
               {payError && <p className="flex items-center gap-1 text-xs text-red-500"><AlertCircle className="h-3 w-3" /> {payError}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="outline" size="sm" onClick={() => { setPayRecord(null); setPayPin(''); setPayError(''); }}>Cancel</Button>

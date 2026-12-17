@@ -85,6 +85,9 @@ public class BillingController {
         List<Map<String, Object>> items = jdbc.queryForList("""
                 select b.id::text as id, b.house_awb_id::text as "houseAWBId", b.master_awb_id::text as "masterAWBId", b.customer_id::text as "customerId",
                        b.status::text as status, b.total_amount as "totalAmount", b.currency, b.paid_amount as "paidAmount", b.remaining_amount as "remainingAmount",
+                       b.signed_by_id::text as "signedById", b.signed_at as "signedAt",
+                       coalesce((select jsonb_agg(jsonb_build_object('paymentMethod', payment_method) order by payment_date)
+                                 from payments where billing_record_id=b.id), '[]'::jsonb) as payments,
                        b.created_at as "createdAt", b.updated_at as "updatedAt",
                        jsonb_build_object('name', c.name, 'phone', c.phone) as customer,
                        jsonb_build_object('houseAWBNumber', h.house_awb_number, 'masterAWB', case when m.id is null then null else jsonb_build_object('awbNumber', m.awb_number) end) as "houseAWB"
@@ -93,7 +96,7 @@ public class BillingController {
                 left join house_awbs h on h.id = b.house_awb_id
                 left join master_awbs m on m.id = h.master_awb_id
                 """ + where + " order by b.created_at desc limit :limit offset :offset", params);
-        for (Map<String, Object> item : items) normalizeJson(item, "customer", "houseAWB");
+        for (Map<String, Object> item : items) normalizeJson(item, "customer", "houseAWB", "payments");
         int t = total == null ? 0 : total;
         return ResponseEntity.ok(Map.of("success", true, "data", items, "meta", Map.of("page", page, "limit", limit, "total", t)));
     }
@@ -109,7 +112,7 @@ public class BillingController {
                        b.signed_at as "signedAt", b.signed_by_id::text as "signedById",
                        b.created_at as "createdAt", b.updated_at as "updatedAt",
                        coalesce((select jsonb_agg(to_jsonb(x)) from (select id::text as id, type, amount, currency, description from billing_charges where billing_record_id=b.id order by created_at asc) x), '[]'::jsonb) as "billingCharges",
-                       coalesce((select jsonb_agg(to_jsonb(x)) from (select id::text as id, amount, currency, payment_method as "paymentMethod", reference, created_at as "createdAt" from payments where billing_record_id=b.id order by created_at asc) x), '[]'::jsonb) as payments,
+                       coalesce((select jsonb_agg(to_jsonb(x)) from (select id::text as id, amount, currency, payment_method as "paymentMethod", reference, payment_date as "paymentDate", created_at as "createdAt" from payments where billing_record_id=b.id order by created_at asc) x), '[]'::jsonb) as payments,
                        case when c.id is null then null else jsonb_build_object('id', c.id::text, 'name', c.name, 'phone', c.phone, 'address', c.address, 'city', c.city, 'email', c.email) end as customer,
                        case when h.id is null then null else jsonb_build_object('id', h.id::text, 'houseAWBNumber', h.house_awb_number, 'trackingNumber', h.tracking_number, 'chargeableWeight', h.chargeable_weight, 'freightRate', h.freight_rate, 'description', h.description,
                            'shipper', case when s.id is null then null else jsonb_build_object('name', s.name, 'phone', s.phone, 'address', s.address, 'city', s.city, 'email', s.email) end,
@@ -232,7 +235,20 @@ public class BillingController {
         if (user == null) return unauthorized();
         if (!user.hasPermission("billing.payment") && !isAdmin(user)) return forbidden();
 
-        List<Map<String, Object>> rows = jdbc.queryForList("select id::text as id, status::text as status, total_amount, paid_amount, remaining_amount, currency, house_awb_id::text as house_awb_id, master_awb_id::text as master_awb_id, customer_id::text as customer_id, first_payment_at from billing_records where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
+        String pin = s(body.get("pin"));
+        if (pin == null || !pin.matches("[0-9]{4,10}")) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Signature PIN is required"));
+        }
+        var users = jdbc.queryForList("select signature_pin from users where id=:uid::uuid and deleted_at is null",
+                new MapSqlParameterSource("uid", user.userId()));
+        if (users.isEmpty() || users.getFirst().get("signature_pin") == null) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Set your signature PIN in Profile first"));
+        }
+        if (!bcrypt.matches(pin, users.getFirst().get("signature_pin").toString())) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "error", "Invalid PIN"));
+        }
+
+        List<Map<String, Object>> rows = jdbc.queryForList("select id::text as id, status::text as status, total_amount, paid_amount, remaining_amount, currency, house_awb_id::text as house_awb_id, master_awb_id::text as master_awb_id, customer_id::text as customer_id, first_payment_at from billing_records where id=:id::uuid and deleted_at is null for update", new MapSqlParameterSource("id", UUID.fromString(id)));
         if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Billing record not found"));
         Map<String, Object> existing = rows.get(0);
 
@@ -244,6 +260,10 @@ public class BillingController {
         if (!List.of("cash", "bank", "mobile", "lipa_namba").contains(method)) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Invalid payment method. Must be 'cash', 'bank', 'mobile', or 'lipa_namba'"));
 
         double totalAmount = d(existing.get("total_amount"), 0d);
+        double balance = totalAmount - d(existing.get("paid_amount"), 0d);
+        if (balance <= 0 || List.of("PAID", "CREDITED", "REFUNDED").contains(existing.get("status"))) {
+            return ResponseEntity.status(409).body(Map.of("success", false, "error", "Invoice is already settled or refunded"));
+        }
         String currency = s(existing.get("currency"), "USD");
         String reference = s(body.get("reference")); if (reference == null) reference = "PAY-" + System.currentTimeMillis();
         String newStatus = status.toUpperCase();
@@ -252,13 +272,14 @@ public class BillingController {
                 insert into payments (id, processed_by_id, billing_record_id, amount, currency, payment_method, reference, exchange_rate, created_at)
                 values (:id::uuid,:uid::uuid,:billingId::uuid,:amount,:currency,cast(:method as "PaymentMethod"),:reference,1.0,now())
                 """, new MapSqlParameterSource().addValue("id", UUID.randomUUID().toString()).addValue("uid", user.userId()).addValue("billingId", id)
-                .addValue("amount", totalAmount).addValue("currency", currency).addValue("method", method.toUpperCase()).addValue("reference", reference));
+                .addValue("amount", balance).addValue("currency", currency).addValue("method", method.toUpperCase()).addValue("reference", reference));
 
         jdbc.update("""
                 update billing_records set status=cast(:status as "BillingStatus"), paid_amount=:paid, remaining_amount=0, fully_paid_at=now(), last_payment_at=now(),
-                  first_payment_at = coalesce(first_payment_at, now()), updated_at=now()
+                  first_payment_at = coalesce(first_payment_at, now()), updated_at=now(),
+                  signed_by_id = coalesce(signed_by_id, :uid::uuid), signed_at = coalesce(signed_at, now())
                 where id=:id::uuid
-                """, new MapSqlParameterSource().addValue("id", id).addValue("status", newStatus).addValue("paid", totalAmount));
+                """, new MapSqlParameterSource().addValue("id", id).addValue("status", newStatus).addValue("paid", totalAmount).addValue("uid", user.userId()));
 
         String houseAWBId = s(existing.get("house_awb_id"));
         if (houseAWBId != null) {
@@ -290,7 +311,7 @@ public class BillingController {
                 jdbc.update("update house_awbs set billing_status=cast('PAID' as \"BillingStatus\"), cargo_status=cast('AWAITING_DELIVERY' as \"CargoStatus\"), workflow_status='PAID', workflow_stage=cast('WAREHOUSE' as \"WorkflowStage\"), updated_at=now() where id=:hawbId::uuid", new MapSqlParameterSource("hawbId", UUID.fromString(houseAWBId)));
                 jdbc.update("""
                         insert into tracking_events (id, entity_type, entity_id, event_type, status, title, user_id, created_at)
-                        values (:id::uuid,'HouseAWB',:entityId,'AWAITING_DELIVERY','AWAITING_DELIVERY','Payment complete - awaiting delivery assignment',:userId::uuid,now())
+                        values (:id::uuid,'HouseAWB',:entityId::uuid,'AWAITING_DELIVERY','AWAITING_DELIVERY','Payment complete - awaiting delivery assignment',:userId::uuid,now())
                         """, new MapSqlParameterSource().addValue("id", UUID.randomUUID().toString()).addValue("entityId", houseAWBId).addValue("userId", user.userId()));
             }
         }
@@ -305,9 +326,9 @@ public class BillingController {
 
         jdbc.update("""
                 insert into tracking_events (id, entity_type, entity_id, event_type, status, title, user_id, created_at)
-                values (:id::uuid,'BillingRecord',:entityId,'PAYMENT',:status,:title,:userId::uuid,now())
+                values (:id::uuid,'BillingRecord',:entityId::uuid,'PAYMENT',:status,:title,:userId::uuid,now())
                 """, new MapSqlParameterSource().addValue("id", UUID.randomUUID().toString()).addValue("entityId", id).addValue("status", newStatus)
-                .addValue("title", "Payment of " + totalAmount + " " + currency + " recorded").addValue("userId", user.userId()));
+                .addValue("title", "Payment of " + balance + " " + currency + " recorded").addValue("userId", user.userId()));
         insertAudit(user.userId(), "UPDATE", "BillingRecord", id, Map.of("field", "status", "oldValue", String.valueOf(existing.get("status")), "newValue", newStatus, "paymentMethod", method, "houseAWBId", houseAWBId == null ? "" : houseAWBId));
 
         return getById(id, authentication);
@@ -353,14 +374,12 @@ public class BillingController {
     }
 
     private void insertAudit(String userId, String action, String entity, String entityId, Map<String, Object> metadata) {
-        try {
-            jdbc.update("""
+        jdbc.update("""
                     insert into audit_logs (id, user_id, action, entity, entity_id, metadata, created_at)
-                    values (:id::uuid,:userId::uuid,cast(:action as "AuditAction"),:entity,:entityId,cast(:metadata as jsonb),now())
+                    values (:id::uuid,:userId::uuid,:action,:entity,:entityId::uuid,cast(:metadata as jsonb),now())
                     """, new MapSqlParameterSource().addValue("id", UUID.randomUUID().toString()).addValue("userId", userId)
                     .addValue("action", action).addValue("entity", entity).addValue("entityId", entityId)
                     .addValue("metadata", toJson(metadata)));
-        } catch (Exception ignored) { }
     }
 
     private String toJson(Map<String, Object> map) {

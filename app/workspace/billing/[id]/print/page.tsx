@@ -33,6 +33,8 @@ interface CustomerInfo {
 interface BillingDetail {
   id: string;
   status: string;
+  signedBy?: { name: string; title: string; signatureImage?: string } | null;
+  signedAt?: string;
   totalAmount: number;
   currency: string;
   paidAmount: number;
@@ -137,6 +139,10 @@ export default function BillingPrintPage() {
     managerName: session?.user?.name || '',
     managerTitle: session?.user?.positionName || '',
     status: bill.status,
+    signedByName: bill.signedBy?.name,
+    signedByTitle: bill.signedBy?.title,
+    signedByImage: bill.signedBy?.signatureImage,
+    signedAt: bill.signedAt ? new Date(bill.signedAt).toLocaleDateString('en-GB') : undefined,
   };
 
   const handleDownload = async () => {

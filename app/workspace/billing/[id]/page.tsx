@@ -4,6 +4,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { canReceivePayment, receivePayment } from '../payment';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import {
   ArrowLeft, RefreshCw, AlertCircle, Loader2, Download, CheckCircle2, Copy, ExternalLink,
@@ -13,7 +14,7 @@ import { SkeletonCard } from '@/components/ui/Skeleton';
 import EnterpriseInvoice, { type InvoiceData, type InvoiceItem } from '@/components/invoice/EnterpriseInvoice';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { BottomSheet } from '@/components/ui/BottomSheet';
-import { PinInput } from '@/components/ui/PinInput';
+import { PaymentPin } from '../PaymentPin';
 
 interface BillingCharge {
   id: string;
@@ -83,7 +84,6 @@ export default function BillingDetailPage() {
   const [bill, setBill] = useState<BillingDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [payMethod, setPayMethod] = useState('CASH');
   const [copied, setCopied] = useState(false);
@@ -123,37 +123,13 @@ export default function BillingDetailPage() {
     setError('');
     setSignError('');
     try {
-      if (!bill.signedBy) {
-        const signRes = await fetch(`/api/billing/${bill.id}/sign`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pin: pinValue }),
-        });
-        const signJson = await signRes.json();
-        if (signJson.success) {
-          setBill(prev => prev ? { ...prev, signedBy: signJson.data.signer, signedAt: signJson.data.signedAt } : prev);
-        } else {
-          setShowPinModal(false);
-          setPinValue('');
-          setSigning(false);
-          setError(signJson.error || 'PIN verification failed');
-          return;
-        }
-      }
-
-      const payRes = await fetch(`/api/payments/confirm/${bill.id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentMethod: payMethod, reference: `MANUAL-${Date.now()}` }),
-      });
-      const payJson = await payRes.json();
-      if (payJson.success) setBill(payJson.data);
-      else setError(payJson.error || 'Failed to record payment');
-
+      await receivePayment(bill.id, payMethod, pinValue);
+      setBill(current => current ? { ...current, status: 'PAID', paidAmount: current.totalAmount, remainingAmount: 0 } : current);
       setShowPinModal(false);
       setPinValue('');
-    } catch (e) {
-      setError('Failed to process payment');
+      await fetchDetail();
+    } catch (error) {
+      setSignError(error instanceof Error ? error.message : 'Failed to process payment');
     } finally {
       setSigning(false);
     }
@@ -163,31 +139,6 @@ export default function BillingDetailPage() {
     await navigator.clipboard.writeText(`${window.location.origin}/payment/invoice/${bill!.id}`);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleSign = async () => {
-    if (!bill || signing) return;
-    setSigning(true);
-    setSignError('');
-    try {
-      const res = await fetch(`/api/billing/${bill.id}/sign`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: pinValue }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        setBill({ ...bill, signedBy: json.data.signer, signedAt: json.data.signedAt });
-        setShowPinModal(false);
-        setPinValue('');
-      } else {
-        setSignError(json.error || 'Sign failed');
-      }
-    } catch {
-      setSignError('Failed to sign invoice');
-    } finally {
-      setSigning(false);
-    }
   };
 
   const handleDownload = async () => {
@@ -246,7 +197,6 @@ export default function BillingDetailPage() {
   const hwbTrk = bill.houseAWB?.trackingNumber || bill.houseAWB?.houseAWBNumber || '';
   const mawbNum = bill.houseAWB?.masterAWB?.awbNumber || '';
   const charges = Array.isArray((bill as any).billingCharges) ? (bill as any).billingCharges : Array.isArray((bill as any).charges) ? (bill as any).charges : [];
-  const payments = Array.isArray((bill as any).payments) ? (bill as any).payments : [];
   const items: InvoiceItem[] = charges.map((c: any) => ({
     product: cargoDesc ? `${cargoDesc} (${hwbTrk} - ${mawbNum})` : c.description || c.type.replace(/_/g, ' '),
     price: c.amount,
@@ -309,7 +259,7 @@ export default function BillingDetailPage() {
     status: bill.status,
   };
 
-  const isPaid = bill.status === 'PAID' || bill.status === 'paid' || bill.status === 'CREDITED' || bill.status === 'credited';
+  const canPay = canReceivePayment(bill);
 
   return (
     <div className="mx-auto max-w-[210mm] space-y-4 px-4 py-6">
@@ -317,11 +267,14 @@ export default function BillingDetailPage() {
         <Button variant="ghost" size="sm" onClick={() => router.back()} className="text-gray-500 hover:text-gray-800">
           <ArrowLeft className="mr-1 h-4 w-4" /> Back
         </Button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button variant="outline" size="sm" onClick={fetchDetail}>
             <RefreshCw className="mr-1 h-3 w-3" /> Refresh
           </Button>
-          {!isPaid && (
+          {bill.status === 'PAID' && (
+            <span className="rounded-lg bg-green-50 px-2 py-1 text-xs font-semibold text-green-700">Paid</span>
+          )}
+          {canPay && (
             <div className="flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1">
               <select value={payMethod} onChange={e => setPayMethod(e.target.value)}
                 className="h-7 rounded border-0 bg-transparent text-[10px] text-gray-700 focus:outline-none">
@@ -329,9 +282,9 @@ export default function BillingDetailPage() {
                 <option value="BANK">Bank Transfer</option>
                 <option value="CASH">Cash</option>
               </select>
-              <Button size="sm" className="h-7 text-[10px]" onClick={confirmPayment} disabled={submitting}>
-                {submitting ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                {submitting ? '...' : `Confirm ${payMethod.replace(/_/g, ' ')}`}
+              <Button size="sm" className="h-7 text-[10px]" onClick={confirmPayment} disabled={signing}>
+                {signing ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+                {signing ? '...' : `Confirm ${payMethod.replace(/_/g, ' ')}`}
               </Button>
             </div>
           )}
@@ -382,7 +335,7 @@ export default function BillingDetailPage() {
         </div>
       )}
 
-      {!isPaid && (
+      {canPay && (
         <div className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <span className="text-xs font-medium text-gray-500">Share payment link:</span>
           <input readOnly value={`${typeof window !== 'undefined' ? window.location.origin : ''}/payment/invoice/${bill.id}`}
@@ -402,18 +355,10 @@ export default function BillingDetailPage() {
         <BottomSheet
           open={showPinModal}
           onClose={() => { setShowPinModal(false); setPinValue(''); setSignError(''); }}
-          title={bill?.signedBy ? `Confirm ${payMethod.replace(/_/g, ' ')}` : `Confirm ${payMethod.replace(/_/g, ' ')}`}
+          title={`Confirm ${payMethod.replace(/_/g, ' ')}`}
           description="Enter your PIN to authorize this payment."
         >
-          <PinInput
-            value={pinValue}
-            onChange={setPinValue}
-            length={5}
-            label="PIN"
-            error={!!signError}
-            errorMessage={signError || undefined}
-            disabled={signing}
-          />
+          <PaymentPin value={pinValue} onChange={setPinValue} error={signError} disabled={signing} />
           <div className="mt-6 flex gap-3">
             <Button variant="outline" className="flex-1" onClick={() => { setShowPinModal(false); setPinValue(''); setSignError(''); }}>
               Cancel
@@ -428,17 +373,10 @@ export default function BillingDetailPage() {
         <Dialog open={showPinModal} onOpenChange={(v) => { if (!v) { setShowPinModal(false); setPinValue(''); setSignError(''); } }}>
           <DialogContent className="sm:max-w-sm">
             <DialogHeader>
-              <DialogTitle>{bill?.signedBy ? `Confirm ${payMethod.replace(/_/g, ' ')}` : `Confirm ${payMethod.replace(/_/g, ' ')}`}</DialogTitle>
+              <DialogTitle>{`Confirm ${payMethod.replace(/_/g, ' ')}`}</DialogTitle>
               <DialogDescription>Enter your PIN to authorize this payment.</DialogDescription>
             </DialogHeader>
-            <PinInput
-              value={pinValue}
-              onChange={setPinValue}
-              length={5}
-              error={!!signError}
-              errorMessage={signError || undefined}
-              disabled={signing}
-            />
+            <PaymentPin value={pinValue} onChange={setPinValue} error={signError} disabled={signing} />
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" size="sm" onClick={() => { setShowPinModal(false); setPinValue(''); setSignError(''); }}>
                 Cancel

@@ -507,7 +507,7 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
               className="text-[10px] font-bold uppercase tracking-[0.12em] mb-2"
               style={{ color: colors.primary }}
             >
-              {signedByName ? `Signed${signedAt ? ` on ${signedAt}` : ''}` : 'Digitally Signed'}
+              {signedByName ? `Signed${signedAt ? ` on ${signedAt}` : ''}` : 'Signature'}
             </p>
             <div
               className="w-full border-b-2 pt-1 mb-1"
@@ -518,23 +518,7 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
             ) : company.signatureImage ? (
               <img src={company.signatureImage} alt="Signature" className="h-10 object-contain -mt-1" />
             ) : (
-              <svg className="w-[90px] h-[32px] -mt-1" viewBox="0 0 90 32" fill="none">
-                <path
-                  d="M6 16 Q16 2 26 16 Q36 30 46 16 Q56 2 66 12 Q72 6 84 14"
-                  stroke={colors.primary}
-                  strokeWidth="2.5"
-                  fill="none"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M12 22 Q22 8 32 22 Q42 36 52 22 Q62 8 72 18"
-                  stroke={colors.primary}
-                  strokeWidth="1.5"
-                  fill="none"
-                  opacity="0.5"
-                  strokeLinecap="round"
-                />
-              </svg>
+              <div className="h-10" />
             )}
             <p className="text-sm font-bold text-gray-800 mt-1.5">{signedByName || managerName || ''}</p>
             <p className="text-xs text-gray-500">{signedByTitle || managerTitle || ''}</p>
