@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
 import puppeteer from "puppeteer-core";
 
 export const dynamic = "force-dynamic";
@@ -7,6 +8,8 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const session = await auth();
+  if (!session?.user) return new NextResponse("Sign in again to download the invoice", { status: 401 });
   const { id } = await params;
 
   const browser = await puppeteer.launch({
@@ -20,11 +23,33 @@ export async function GET(
 
     const origin = process.env.INVOICE_RENDER_ORIGIN || `http://localhost:${process.env.PORT || 3000}`;
     const url = new URL(`/workspace/billing/${encodeURIComponent(id)}/print?pdf=true`, origin);
-    for (const { name, value } of req.cookies.getAll()) {
-      await browser.setCookie({ name, value, domain: url.hostname, path: "/" });
-    }
+    // Preserve Auth.js's HTTPS cookie name and JWT salt through the internal
+    // render request. Never send preview, CSRF or session cookies to asset hosts.
+    const secure = req.headers.get("x-forwarded-proto") === "https" || req.nextUrl.protocol === "https:";
+    const cookieName = secure ? "__Secure-authjs.session-token" : "authjs.session-token";
+    const cookie = req.cookies.getAll()
+      .filter(({ name }) => name === cookieName ||
+        (name.startsWith(cookieName + ".") && /^\d+$/.test(name.slice(cookieName.length + 1))))
+      .map(({ name, value }) => `${name}=${encodeURIComponent(value)}`)
+      .join("; ");
+    if (!cookie) return new NextResponse("Missing session", { status: 401 });
+
+    await page.setRequestInterception(true);
+    page.on("request", request => {
+      const target = new URL(request.url());
+      if (target.origin === url.origin && (target.pathname === url.pathname || target.pathname.startsWith("/api/"))) {
+        void request.continue({ headers: {
+          ...request.headers(),
+          cookie,
+          "x-forwarded-proto": secure ? "https" : "http",
+        } });
+      } else {
+        void request.continue();
+      }
+    });
     const response = await page.goto(url.href, { waitUntil: "domcontentloaded" });
     if (!response?.ok()) throw new Error("Invoice print page unavailable");
+    if (new URL(page.url()).pathname === "/login") return new NextResponse("Session expired", { status: 401 });
     await page.waitForSelector("[data-invoice-ready]");
     await page.evaluate(async () => {
       await document.fonts.ready;
