@@ -69,6 +69,13 @@ const envSchema = z.object({
   TCRA_KEY_PATH: z.string().optional(),
   TCRA_CERT_PATH: z.string().optional(),
   TCRA_TEST_MODE: z.coerce.boolean().default(false),
+  TCRA_CALLBACK_VERIFY: z.coerce.boolean().default(false),
+  TCRA_TLS_INSECURE_HOSTS: z.string().optional(),
+  TCRA_DEFAULT_SERVICE_CODE: z.string().optional(),
+  TCRA_DEFAULT_SERVICE_TYPE_CODE: z.string().optional(),
+  TCRA_REVENUE_CATEGORY: z.string().optional(),
+  TCRA_SNAPSHOT_ENABLED: z.coerce.boolean().default(true),
+  TCRA_SNAPSHOT_HOUR: z.coerce.number().min(0).max(23).default(23),
   TCRA_PRIVATE_KEY: z.string().optional(),
   TCRA_PUBLIC_KEY: z.string().optional(),
 });

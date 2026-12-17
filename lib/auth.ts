@@ -17,6 +17,9 @@ const {
   auth: nextAuthAuth,
 } = NextAuth({
   secret: process.env.AUTH_SECRET,
+  // Self-hosted deployments sit behind a reverse proxy that terminates TLS,
+  // so Auth.js must trust the forwarded host or every auth request 500s.
+  trustHost: true,
   adapter: PrismaAdapter(prisma),
   session: {
     strategy: "jwt",
@@ -96,100 +99,77 @@ const {
         token.sessionId = crypto.randomUUID();
       }
 
-      if (trigger === "update") {
-        const fresh = await prisma.user.findUnique({
+      const shouldRefreshProfile =
+        !!user ||
+        trigger === "update" ||
+        !token.permissionsFetchedAt ||
+        Date.now() - Number(token.permissionsFetchedAt) > 5 * 60 * 1000;
+
+      if (shouldRefreshProfile && token.sub) {
+        const dbUser = await prisma.user.findUnique({
           where: { id: token.sub as string },
-          select: { email: true },
+          select: {
+            email: true,
+            firstName: true,
+            lastName: true,
+            avatar: true,
+            branchId: true,
+            departmentId: true,
+            status: true,
+            passwordResetRequired: true,
+            position: { select: { name: true } },
+            userRoles: {
+              select: {
+                role: {
+                  select: {
+                    code: true,
+                    rolePermissions: { select: { permission: { select: { code: true } } } },
+                  },
+                },
+              },
+            },
+            userStations: { select: { stationId: true } },
+          },
         });
-        if (fresh) token.email = fresh.email;
+        if (dbUser) {
+          const permSet = new Set<string>();
+          for (const ur of dbUser.userRoles) {
+            for (const rp of ur.role.rolePermissions) permSet.add(rp.permission.code);
+          }
+          token.email = dbUser.email;
+          token.name = `${dbUser.firstName} ${dbUser.lastName}`.trim();
+          token.picture = dbUser.avatar;
+          token.roles = dbUser.userRoles.map((ur) => ur.role.code);
+          token.permissions = Array.from(permSet);
+          token.stations = dbUser.userStations.map((us) => us.stationId);
+          token.branchId = dbUser.branchId;
+          token.departmentId = dbUser.departmentId;
+          token.status = dbUser.status;
+          token.passwordResetRequired = dbUser.passwordResetRequired;
+          token.positionName = dbUser.position?.name ?? null;
+          token.permissionsFetchedAt = Date.now();
+        }
       }
 
       console.log("[auth] jwt callback end");
       return token;
     },
     async session({ session, token }) {
-      console.log("[auth] session callback start", { uid: token.sub });
-
       if (token) {
         session.user.id = token.sub as string;
         session.user.email = (token.email as string) ?? "";
         session.user.role = (token.roleId as string) ?? null;
-
-        // Load display name + avatar from DB (single query, no relationships)
-        try {
-          const dbUser = await prisma.user.findUnique({
-            where: { id: token.sub as string },
-            select: {
-              firstName: true,
-              lastName: true,
-              avatar: true,
-            },
-          });
-          if (dbUser) {
-            session.user.name = `${dbUser.firstName} ${dbUser.lastName}`;
-            session.user.image = dbUser.avatar;
-          } else {
-            session.user.name = "";
-            session.user.image = null;
-          }
-        } catch (err) {
-          console.log("[auth] session: DB query failed", err);
-          session.user.name = "";
-          session.user.image = null;
-        }
-
-        try {
-          const dbUserFull = await prisma.user.findUnique({
-            where: { id: token.sub as string },
-            select: {
-              branchId: true,
-              departmentId: true,
-              status: true,
-              passwordResetRequired: true,
-              position: { select: { name: true } },
-              userRoles: {
-                select: {
-                  role: {
-                    select: {
-                      code: true,
-                      rolePermissions: { select: { permission: { select: { code: true } } } },
-                    },
-                  },
-                },
-              },
-              userStations: { select: { stationId: true } },
-            },
-          });
-          if (dbUserFull) {
-            session.user.roles = dbUserFull.userRoles.map(ur => ur.role.code);
-            const permSet = new Set<string>();
-            for (const ur of dbUserFull.userRoles) {
-              for (const rp of ur.role.rolePermissions) {
-                permSet.add(rp.permission.code);
-              }
-            }
-            session.user.permissions = Array.from(permSet);
-            session.user.stations = dbUserFull.userStations.map(us => us.stationId);
-            session.user.branchId = dbUserFull.branchId;
-            session.user.departmentId = dbUserFull.departmentId;
-            session.user.status = dbUserFull.status;
-            session.user.passwordResetRequired = dbUserFull.passwordResetRequired;
-            session.user.positionName = dbUserFull.position?.name ?? null;
-          }
-        } catch (err) {
-          console.log("[auth] session: permission query failed", err);
-          session.user.roles = [];
-          session.user.permissions = [];
-          session.user.stations = [];
-          session.user.branchId = null;
-          session.user.departmentId = null;
-          session.user.status = "ACTIVE";
-          session.user.passwordResetRequired = false;
-          session.user.positionName = null;
-        }
+        session.user.name = (token.name as string) ?? "";
+        session.user.image = (token.picture as string | null) ?? null;
+        session.user.roles = (token.roles as string[]) ?? [];
+        session.user.permissions = (token.permissions as string[]) ?? [];
+        session.user.stations = (token.stations as string[]) ?? [];
+        session.user.branchId = (token.branchId as string | null) ?? null;
+        session.user.departmentId = (token.departmentId as string | null) ?? null;
+        session.user.status = (token.status as any) ?? "ACTIVE";
+        session.user.passwordResetRequired = Boolean(token.passwordResetRequired);
+        session.user.positionName = (token.positionName as string | null) ?? null;
       }
-
-      console.log("[auth] session callback end");
       return session;
     },
   },

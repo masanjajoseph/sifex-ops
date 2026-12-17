@@ -2,7 +2,6 @@ import { prisma } from "@/lib/prisma";
 import { CargoStatus } from "@/types/cargo-domain";
 import { WorkflowStage } from "@/types/cargo-domain";
 import { eventBus, createEvent } from "@/lib/events/event-bus";
-import { createAuditLog } from "@/services/audit";
 
 const CARGO_STATUS_TO_WORKFLOW_STAGE: Record<CargoStatus, WorkflowStage> = {
   [CargoStatus.INITIATED]: WorkflowStage.EXPORT,
@@ -68,19 +67,6 @@ export async function syncWorkflowStage(
     });
   }
 
-  await createAuditLog({
-    userId,
-    action: "UPDATE",
-    entity: entityType,
-    entityId,
-    metadata: {
-      field: "workflowStage",
-      oldValue: existingStageStr,
-      newValue: newStage,
-      triggeredBy: `cargoStatus changed to ${cargoStatus}`,
-    },
-  });
-
   await eventBus.publish(
     createEvent(
       "workflow.stage_changed",
@@ -107,25 +93,15 @@ export async function syncChildWorkflowStages(
 ): Promise<void> {
   const newStage = deriveWorkflowStage(cargoStatus);
 
-  const { count } = await prisma.houseAWB.updateMany({
+  await prisma.houseAWB.updateMany({
     where: { masterAWBId, deletedAt: null, workflowStage: { not: newStage } },
     data: { workflowStage: newStage },
   });
 
-  if (count > 0) {
-    await createAuditLog({
-      userId,
-      action: "UPDATE",
-      entity: "HouseAWB",
-      entityId: masterAWBId,
-      metadata: {
-        field: "workflowStage",
-        newValue: newStage,
-        affectedCount: count,
-        triggeredBy: `MasterAWB ${masterAWBId} cargoStatus changed to ${cargoStatus}`,
-      },
-    });
-  }
+  // The Workflow Engine owns the audit trail and timeline for status/stage
+  // changes. Stage synchronisation only mirrors the derived stage onto child
+  // House AWBs, so it must not emit a second audit entry here.
+  void userId;
 }
 
 export async function syncWorkflowStageOnStatusChange(

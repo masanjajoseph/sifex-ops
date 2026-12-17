@@ -3,6 +3,8 @@ import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { ShipmentType, PaymentMode, CargoStatus, WorkflowStage } from "@/types/cargo-domain";
+import { getDocumentPrefixes, nextMawbNumber } from "@/lib/document-numbering";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +12,15 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const session = await auth();
   if (!session?.user) {
     return apiError(new Error("Unauthorized"), 401);
+  }
+
+  if (isSpringApiEnabled()) {
+    const url = new URL(req.url);
+    const spring = await springApiFetch(`/api/v2/master-awbs${url.search}`, {
+      method: "GET",
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
   }
 
   const { searchParams } = new URL(req.url);
@@ -105,22 +116,40 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
 
   const body = await req.json();
 
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/master-awbs`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   if (!body.originStationId || !body.destinationStationId) {
     return apiError(new Error("originStationId and destinationStationId are required"), 400);
   }
-  if (!body.awbNumber) {
-    return apiError(new Error("awbNumber is required"), 400);
-  }
-
   const depTime = body.departureTime ? new Date(body.departureTime) : new Date();
   const arrTime = body.arrivalTime ? new Date(body.arrivalTime) : new Date(depTime.getTime() + 6 * 60 * 60 * 1000);
+  const [station, destinationStation, prefixes, systemSettings] = await Promise.all([
+    prisma.station.findUnique({ where: { id: body.originStationId }, select: { code: true, isActive: true } }),
+    prisma.station.findUnique({ where: { id: body.destinationStationId }, select: { isActive: true } }),
+    getDocumentPrefixes(),
+    prisma.systemSettings.findFirst({ select: { operationalStations: true } }),
+  ]);
+  if (!station?.isActive || !destinationStation?.isActive) return apiError(new Error("Origin or destination station is not active"), 400);
+  const operationalStations = systemSettings?.operationalStations || [];
+  if (operationalStations.length && (!operationalStations.includes(body.originStationId) || !operationalStations.includes(body.destinationStationId))) {
+    return apiError(new Error("Origin and destination must be selected Active Stations"), 400);
+  }
+  const awbNumber = body.awbNumber || await nextMawbNumber(prefixes.mawbPrefix, station.code);
+  const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-MAWB-${station.code}-${awbNumber.split("-").at(-1)}`;
 
   const [masterAWB] = await Promise.all([
     prisma.masterAWB.create({
       data: {
         createdById: session.user.id,
-        awbNumber: body.awbNumber,
-        trackingNumber: body.trackingNumber || body.awbNumber,
+        awbNumber,
+        trackingNumber,
         shipmentType: body.shipmentType || ShipmentType.CAN_GUANGZHOU,
         paymentMode: body.paymentMode || PaymentMode.PP,
         currency: body.currency || "USD",

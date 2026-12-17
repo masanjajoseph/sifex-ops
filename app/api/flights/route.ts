@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
-import { hasPermission } from "@/lib/permissions";
+import { hasAnyPermission, isAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,11 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const session = await auth();
   if (!session?.user) {
     return apiError(new Error("Unauthorized"), 401);
+  }
+  if (isSpringApiEnabled()) {
+    const url = new URL(req.url);
+    const spring = await springApiFetch(`/api/v2/flights${url.search}`, { method: "GET", user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null } });
+    return NextResponse.json(spring.data, { status: spring.status });
   }
 
   const { searchParams } = new URL(req.url);
@@ -52,11 +58,16 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiError(new Error("Unauthorized"), 401);
   }
 
-  if (!hasPermission(session, "cargo:flight:create")) {
+  const canCreateFlight = hasAnyPermission(session, ["flights.create", "flights.schedule", "cargo:flight:create"]) || isAdmin(session);
+  if (!canCreateFlight) {
     return apiError(new Error("Forbidden"), 403);
   }
 
   const body = await req.json();
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/flights`, { method: "POST", body: JSON.stringify(body), user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null } });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const flight = await prisma.flight.create({
     data: {
       

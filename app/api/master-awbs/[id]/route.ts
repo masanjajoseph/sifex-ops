@@ -2,12 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler, NotFoundError, AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
-import { CargoStatus } from "@/types/cargo-domain";
-import { syncWorkflowStageOnStatusChange } from "@/features/cargo/workflows/workflow-stage.workflow";
-import { createAuditLog } from "@/services/audit";
 import { workflowEngine } from "@/lib/workflow-engine";
 import { getModuleForStatus, findTransitionByStatuses } from "@/lib/workflow-engine/definitions";
 import { WorkflowContext } from "@/lib/workflow-engine/types";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +16,14 @@ export const GET = withErrorHandler(async (req: NextRequest, { params }: { param
   }
 
   const { id } = await params;
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/master-awbs/${id}`, {
+      method: "GET",
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const [masterAWB, billingRecords] = await Promise.all([
     prisma.masterAWB.findFirst({
       where: { id,  deletedAt: null },
@@ -77,6 +83,23 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
 
   const body = await req.json();
 
+  if (isSpringApiEnabled()) {
+    // Status changes must go through workflow engine endpoint.
+    if (body.workflowStatus !== undefined || body.workflowStage !== undefined || body.cargoStatus !== undefined) {
+      return apiError(new AppError(
+        "Status fields are managed by the Workflow Engine. Use /api/workflow with an allowed action.",
+        400,
+        "WORKFLOW_MANAGED_FIELD",
+      ));
+    }
+    const spring = await springApiFetch(`/api/v2/master-awbs/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   const allowedFields = [
     "cargoStatus", "warehouseStatus", "billingStatus", "workflowStatus", "workflowStage",
     "airlineId", "flightNumber", "departureTime", "arrivalTime",
@@ -98,6 +121,16 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
         data[key] = body[key];
       }
     }
+  }
+
+  // Cargo status is an audited state-machine transition, never a generic PATCH
+  // field. Clients must call /api/workflow with an allowed action.
+  if (data.cargoStatus && existing.cargoStatus !== data.cargoStatus) {
+    return apiError(new AppError(
+      "cargoStatus is managed by the Workflow Engine. Use /api/workflow with an allowed action.",
+      400,
+      "WORKFLOW_MANAGED_FIELD",
+    ));
   }
 
   if (data.workflowStatus && existing.workflowStatus !== data.workflowStatus) {
@@ -131,90 +164,7 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
   // through the generic PATCH path.
   delete data.workflowStatus;
   delete data.workflowStage;
-
-  if (data.cargoStatus && existing.cargoStatus !== data.cargoStatus) {
-    const newStatus = data.cargoStatus as CargoStatus;
-    const oldStatus = existing.cargoStatus;
-
-    await prisma.houseAWB.updateMany({
-      where: { masterAWBId: id, deletedAt: null },
-      data: { cargoStatus: newStatus },
-    });
-
-    await syncWorkflowStageOnStatusChange("MasterAWB", id, newStatus, session.user.id!);
-
-    const hawbEvents = (existing as any).houseAWBs?.map((h: any) => ({
-      entityType: "HouseAWB" as const,
-      entityId: h.id,
-      eventType: String(newStatus),
-      status: newStatus,
-      title: `Status changed to ${newStatus.replace(/_/g, ' ')}`,
-      userId: session.user.id!,
-      createdAt: new Date(),
-    })) || [];
-
-    await prisma.trackingEvent.createMany({
-      data: [
-        {
-          entityType: "MasterAWB",
-          entityId: id,
-          eventType: String(newStatus),
-          status: newStatus,
-          title: `Status changed to ${newStatus.replace(/_/g, ' ')}`,
-          userId: session.user.id!,
-          createdAt: new Date(),
-        },
-        ...hawbEvents,
-      ],
-    });
-
-    await createAuditLog({
-      userId: session.user.id!,
-      action: "UPDATE",
-      entity: "MasterAWB",
-      entityId: id,
-      metadata: {
-        field: "cargoStatus",
-        oldValue: oldStatus,
-        newValue: newStatus,
-      },
-    });
-  }
-
-  if (data.cargoStatus === 'RELEASED' && existing.cargoStatus !== 'RELEASED') {
-    const hawbs = await prisma.houseAWB.findMany({
-      where: { masterAWBId: id, deletedAt: null },
-    });
-    for (const hawb of hawbs) {
-      const existingBill = await prisma.billingRecord.findFirst({
-        where: { houseAWBId: hawb.id, deletedAt: null },
-      });
-      if (existingBill) continue;
-
-      await prisma.billingRecord.create({
-        data: {
-          createdById: session.user.id,
-          houseAWBId: hawb.id,
-          masterAWBId: id,
-          customerId: hawb.shipperId,
-          status: 'WAITING_PAYMENT',
-          totalAmount: hawb.freight,
-          currency: hawb.currency,
-          billingCharges: {
-            create: [
-              { type: 'AIRLINE_FREIGHT', amount: hawb.freight, currency: hawb.currency, description: `Air freight (${hawb.freightRate}/kg × ${hawb.chargeableWeight} kg)` },
-            ],
-          },
-        },
-      });
-
-      await prisma.houseAWB.update({
-        where: { id: hawb.id },
-        data: { billingStatus: 'WAITING_PAYMENT' as any },
-      });
-    }
-    data.billingStatus = 'WAITING_PAYMENT';
-  }
+  delete data.cargoStatus;
 
   const updated = await prisma.masterAWB.update({
     where: { id },
@@ -236,6 +186,14 @@ export const DELETE = withErrorHandler(async (req: NextRequest, { params }: { pa
   }
 
   const { id } = await params;
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/master-awbs/${id}`, {
+      method: "DELETE",
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const existing = await prisma.masterAWB.findFirst({
     where: { id,  deletedAt: null },
   });

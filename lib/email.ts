@@ -1,7 +1,12 @@
 import { Resend } from 'resend';
 
 const RESEND_API_KEY = process.env.RESEND_API_KEY;
-const FROM = process.env.EMAIL_FROM || 'SIFEX <noreply@sifex.co.tz>';
+const FROM = process.env.EMAIL_FROM || 'Sifex <noreply@sifex.co.tz>';
+
+function getLogoUrl(): string {
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.AUTH_URL || 'https://ops.sifex.co.tz';
+  return `${appUrl.replace(/\/$/, '')}/logo.png`;
+}
 
 function getClient(): Resend | null {
   if (!RESEND_API_KEY) return null;
@@ -15,22 +20,20 @@ function baseTemplate(content: string, title: string): string {
 <style>
   body{margin:0;padding:0;background:#f4f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
   .container{max-width:600px;margin:0 auto;padding:24px 16px}
-  .header{background:linear-gradient(135deg,#d00020,#a00018);border-radius:12px 12px 0 0;padding:32px 24px;text-align:center}
-  .header h1{margin:0;color:#fff;font-size:22px;letter-spacing:-0.3px}
-  .header p{margin:6px 0 0;color:rgba(255,255,255,0.8);font-size:14px}
-  .body{background:#fff;border-radius:0 0 12px 12px;padding:32px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.08)}
+   .header{background:#fff;border:1px solid #e8e8ec;border-bottom:4px solid #d00020;border-radius:12px 12px 0 0;padding:26px 24px;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,0.05)}
+   .body{background:#fff;border-radius:0 0 12px 12px;padding:32px 24px;box-shadow:0 1px 3px rgba(0,0,0,0.08)}
   .footer{text-align:center;padding:20px 16px;font-size:12px;color:#888}
-  .btn{display:inline-block;background:#d00020;color:#fff;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:600}
+   .btn{display:inline-block;background:#d00020;color:#fff!important;text-decoration:none;padding:12px 28px;border-radius:8px;font-size:14px;font-weight:600}
   .code{background:#f4f4f6;border-radius:8px;padding:16px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:#d00020;margin:20px 0}
   .info{margin:16px 0;padding:12px 16px;background:#fef2f2;border-left:3px solid #d00020;border-radius:4px;font-size:13px;color:#444}
 </style>
 </head>
 <body>
   <div class="container">
-    <div class="header"><h1>SIFEX</h1><p>Air Cargo</p></div>
+    <div class="header"><img src="${getLogoUrl()}" alt="Sifex Air Cargo" width="160" style="display:block;width:160px;height:auto;margin:0 auto"></div>
     <div class="body">${content}</div>
     <div class="footer">
-      <p>SIFEX Air Cargo &bull; This is an automated message, please do not reply.</p>
+      <p>Sifex Air Cargo &bull; This is an automated message, please do not reply.</p>
     </div>
   </div>
 </body>
@@ -72,13 +75,13 @@ export function passwordResetEmailTemplate(params: {
   return baseTemplate(`
     <h2 style="margin:0 0 8px;font-size:18px;color:#111">Reset Your Password</h2>
     <p style="margin:0 0 4px;color:#555;font-size:14px">
-      We received a request to reset the password for your SIFEX account.
+       We received a request to reset the password for your Sifex account.
     </p>
     <p style="margin:12px 0 0;color:#555;font-size:14px">
       Click the button below to choose a new password. This link expires in 1 hour.
     </p>
     <div style="margin:24px 0">
-      <a href="${params.resetUrl}" class="btn">Reset Password</a>
+       <a href="${params.resetUrl}" class="btn" style="color:#ffffff!important;text-decoration:none">Reset Password</a>
     </div>
     <p style="margin:12px 0 0;color:#888;font-size:13px">
       If the button does not work, copy and paste this link into your browser:

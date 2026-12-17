@@ -18,7 +18,7 @@ interface PinInputProps {
 export function PinInput({
   value,
   onChange,
-  length = 5,
+  length = 4,
   label,
   error = false,
   errorMessage,

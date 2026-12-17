@@ -3,6 +3,8 @@ import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { ShipmentType, PaymentMode, CargoStatus, WorkflowStage } from "@/types/cargo-domain";
+import { getDocumentPrefixes, nextHawbNumber } from "@/lib/document-numbering";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -12,10 +14,20 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
     return apiError(new Error("Unauthorized"), 401);
   }
 
+  if (isSpringApiEnabled()) {
+    const url = new URL(req.url);
+    const spring = await springApiFetch(`/api/v2/house-awbs${url.search}`, {
+      method: "GET",
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   const { searchParams } = new URL(req.url);
   const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
   const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "10")));
   const status = searchParams.get("status") || undefined;
+  const workflowStatus = searchParams.get("workflowStatus") || undefined;
   const notStatus = searchParams.get("notStatus") || undefined; // comma-separated
   const masterAWBId = searchParams.get("masterAWBId") || undefined;
   const unassigned = searchParams.get("unassigned") === "true";
@@ -45,6 +57,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   // Standalone HAWBs that have not been attached to a Master AWB yet — these
   // are the only HAWBs offered by the bulk "Assign HAWB" dialog.
   else if (unassigned) where.masterAWBId = null;
+  if (workflowStatus) where.workflowStatus = workflowStatus;
   if (search) {
     where.OR = [
       { houseAWBNumber: { contains: search, mode: "insensitive" } },
@@ -74,12 +87,24 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
 
   const body = await req.json();
 
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/house-awbs`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+  const prefixes = await getDocumentPrefixes();
+  const houseAWBNumber = body.houseAWBNumber || await nextHawbNumber(prefixes.hawbPrefix);
+  const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-HAWB-${houseAWBNumber.split("-").at(-1)}`;
+
   const houseAWB = await prisma.houseAWB.create({
     data: {
       createdById: session.user.id,
       masterAWBId: body.masterAWBId || null,
-      houseAWBNumber: body.houseAWBNumber,
-      trackingNumber: body.trackingNumber || body.houseAWBNumber,
+      houseAWBNumber,
+      trackingNumber,
       shipmentType: body.shipmentType || ShipmentType.CAN_GUANGZHOU,
       paymentMode: body.paymentMode || PaymentMode.PP,
       currency: body.currency || "USD",

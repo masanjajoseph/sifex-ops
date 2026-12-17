@@ -1,5 +1,5 @@
 export const TCRA_OPERATOR_CODE = "1004";
-export const TCRA_BASE_URL = process.env.TCRA_API_URL ?? "https://196.32.240.66";
+export const TCRA_BASE_URL = process.env.TCRA_API_URL ?? "https://196.32.240.66:8443";
 
 export enum TcraOperationCode {
   ACCEPTANCE = "OT01",
@@ -13,6 +13,8 @@ export enum TcraOperationCode {
 // Values match the TCRA OpenAPI enum exactly (case-sensitive).
 // Verified against the live gateway on 2026-11-18: "Accepted" returns RC00,
 // while lowercase "accepted" makes the gateway fail with HTTP 500 (empty body).
+// The OpenAPI contract also exposes Cancellation, Stopped_Shipment, Invoiced
+// and Undelivered; only the statuses SIFEX can currently produce are listed.
 export enum TcraStatusCode {
   ACCEPTED = "Accepted",
   DISPATCHED = "Dispatched",
@@ -85,6 +87,30 @@ export interface TcraSnapshotResponse {
   msgInfo: Pick<TcraMsgInfo, "timestamp" | "msgId">;
   msgResponse: TcraMsgResponse;
 }
+
+/**
+ * Revenue submission (`POST /v1/api/revenue`).
+ *
+ * The TCRA contract uses a different txnInfo shape from tracking events: there
+ * is no tracking number or status, only the amount and the revenue codes.
+ */
+export interface TcraRevenueTxnInfo {
+  eventTimestamp: string;
+  revenueTypeCode: string;
+  revenueCategory: string;
+  amount: string;
+}
+
+export interface TcraRevenue {
+  msgInfo: Omit<TcraMsgInfo, "operationType">;
+  txnInfo: TcraRevenueTxnInfo;
+}
+
+export interface TcraRevenueRequest {
+  revenueList: TcraRevenue[];
+}
+
+export type TcraRevenueResponse = TcraEventResponseItem[];
 
 export interface TcraCallbackRequest {
   msgInfo: TcraMsgInfo;

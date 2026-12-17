@@ -6,7 +6,7 @@ import { toTcraTimestamp } from "./time";
 import { resolveTcraEventGeography, type TcraEventGeography } from "./locations";
 import { TcraOperationCode, TcraStatusCode, TCRA_OPERATOR_CODE } from "./types";
 
-const STATUS_MAP: Partial<Record<CargoStatus, { operationCode: TcraOperationCode; status: TcraStatusCode }>> = {
+export const STATUS_MAP: Partial<Record<CargoStatus, { operationCode: TcraOperationCode; status: TcraStatusCode }>> = {
   [CargoStatus.ACCEPTED]: {
     operationCode: TcraOperationCode.ACCEPTANCE,
     status: TcraStatusCode.ACCEPTED,
@@ -15,11 +15,19 @@ const STATUS_MAP: Partial<Record<CargoStatus, { operationCode: TcraOperationCode
     operationCode: TcraOperationCode.DISPATCH,
     status: TcraStatusCode.DISPATCHED,
   },
+  [CargoStatus.AWAITING_DELIVERY]: {
+    operationCode: TcraOperationCode.DELIVERY_RECEIVED,
+    status: TcraStatusCode.DELIVERY_RECEIVED,
+  },
   [CargoStatus.DELIVERED]: {
     operationCode: TcraOperationCode.DELIVERED,
     status: TcraStatusCode.DELIVERED,
   },
 };
+
+export function getTcraMapping(cargoStatus: CargoStatus) {
+  return STATUS_MAP[cargoStatus];
+}
 
 function toIsoLocal(date: Date): string {
   return toTcraTimestamp(date);

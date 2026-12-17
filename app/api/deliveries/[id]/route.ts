@@ -5,6 +5,9 @@ import { hasPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { syncWorkflowStage } from "@/features/cargo/workflows/workflow-stage.workflow";
 import { createAuditLog } from "@/services/audit";
+import { workflowEngine } from "@/lib/workflow-engine";
+import { findTransitionByStatuses } from "@/lib/workflow-engine/definitions";
+import { WorkflowModule, WorkflowContext } from "@/lib/workflow-engine/types";
 
 export const dynamic = "force-dynamic";
 
@@ -50,28 +53,59 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
   const body = await req.json();
   const updateData: Record<string, unknown> = {};
 
-  if (body.status) {
-    updateData.status = body.status;
+  let engineHandledStatus = false;
 
-    switch (body.status) {
+  if (body.status) {
+    const requestedStatus = body.status as string;
+
+    // Status transitions that are part of the delivery workflow are owned by
+    // the engine (audit, timeline, notifications, realtime). Non-workflow
+    // statuses such as FAILED are still written by this route afterwards.
+    if (requestedStatus !== existing.status) {
+      const transition = findTransitionByStatuses(existing.status, requestedStatus);
+      if (transition) {
+        const context: WorkflowContext = {
+          entityType: "DeliveryAssignment",
+          entityId: id,
+          fromStatus: existing.status,
+          toStatus: transition.to,
+          module: WorkflowModule.DELIVERY,
+          userId: session.user.id!,
+          departmentId: session.user.departmentId || undefined,
+          userPermissions: session.user.permissions?.length ? session.user.permissions : undefined,
+          metadata: { action: transition.action, ...body },
+        };
+        Object.defineProperty(context, "action", { value: transition.action, enumerable: true });
+        await workflowEngine.execute(context);
+        engineHandledStatus = true;
+      }
+    }
+
+    updateData.status = requestedStatus;
+
+    switch (requestedStatus) {
       case "PICKED_UP":
         updateData.pickedUpAt = new Date();
         break;
       case "DELIVERED": {
         updateData.deliveredAt = new Date();
 
-        await createAuditLog({
-          userId: session.user.id!,
-          action: "UPDATE",
-          entity: "DeliveryAssignment",
-          entityId: id,
-          metadata: {
-            field: "status",
-            oldValue: existing.status,
-            newValue: "DELIVERED",
-            riderId: existing.riderId,
-          },
-        });
+        // The engine writes the assignment audit entry for workflow statuses;
+        // only fall back to a local audit when this status was not modelled.
+        if (!engineHandledStatus) {
+          await createAuditLog({
+            userId: session.user.id!,
+            action: "UPDATE",
+            entity: "DeliveryAssignment",
+            entityId: id,
+            metadata: {
+              field: "status",
+              oldValue: existing.status,
+              newValue: "DELIVERED",
+              riderId: existing.riderId,
+            },
+          });
+        }
 
         if (existing.houseAWBId) {
           await prisma.$transaction(async (tx) => {
@@ -136,6 +170,11 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
         });
         break;
     }
+  }
+
+  // The engine already persisted a workflow status; never write it again here.
+  if (engineHandledStatus) {
+    delete updateData.status;
   }
 
   if (body.notes !== undefined) updateData.notes = body.notes;

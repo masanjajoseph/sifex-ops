@@ -1,10 +1,18 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/features/auth/permissions.service";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export async function GET() {
-  const { error } = await requirePermission("roles.view");
+  const { session, error } = await requirePermission("roles.view");
   if (error) return error;
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/permissions`, {
+      method: "GET",
+      user: { id: session.user.id, email: session.user.email, permissions: session.user.permissions || [], roles: session.user.roles || [], departmentId: session.user.departmentId || null, branchId: session.user.branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
 
   const permissions = await prisma.permission.findMany({
     orderBy: [{ module: "asc" }, { name: "asc" }],

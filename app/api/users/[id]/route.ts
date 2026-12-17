@@ -2,8 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hash } from "bcryptjs";
 import { requireAuth, requirePermission, createAuditLog, apiError, apiForbidden } from "@/features/auth/permissions.service";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 const SALT_ROUNDS = 12;
+
+function springUser(session: any) {
+  return { id: session.user.id, email: session.user.email, permissions: session.user.permissions || [], roles: session.user.roles || [], departmentId: session.user.departmentId || null, branchId: session.user.branchId || null };
+}
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { session, error } = await requireAuth();
@@ -16,6 +21,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const hasPermission = session.user.permissions?.includes("users.view");
   if (!isOwnProfile && !hasPermission) {
     return apiForbidden();
+  }
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/users/${id}`, { method: "GET", user: springUser(session) });
+    return NextResponse.json(spring.data, { status: spring.status });
   }
 
   const user = await prisma.user.findUnique({
@@ -70,6 +80,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   if (!isOwnProfile && !hasPermission) {
     return apiForbidden();
+  }
+
+  if (isSpringApiEnabled()) {
+    const body = await request.json();
+    const spring = await springApiFetch(`/api/v2/users/${id}`, { method: "PATCH", body: JSON.stringify(body), user: springUser(session) });
+    return NextResponse.json(spring.data, { status: spring.status });
   }
 
   try {
@@ -154,6 +170,11 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   if (error) return error;
 
   const { id } = await params;
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/users/${id}`, { method: "DELETE", user: springUser(session) });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
 
   const user = await prisma.user.findUnique({ where: { id } });
   if (!user || user.deletedAt) {

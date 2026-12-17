@@ -1,6 +1,14 @@
 import https from "node:https";
 import { URL } from "node:url";
-import { TCRA_BASE_URL, type TcraEventRequest, type TcraEventResponse, type TcraSnapshotRequest, type TcraSnapshotResponse } from "./types";
+import {
+  TCRA_BASE_URL,
+  type TcraEventRequest,
+  type TcraEventResponse,
+  type TcraRevenueRequest,
+  type TcraRevenueResponse,
+  type TcraSnapshotRequest,
+  type TcraSnapshotResponse,
+} from "./types";
 import { createAuthHeader, signPayloadSha1 } from "./signing";
 
 /**
@@ -44,6 +52,26 @@ export function serializeEventRequest(req: TcraEventRequest): string {
   return JSON.stringify({ eventsList });
 }
 
+/** Serialise a revenue batch in the field order declared by TCRA. */
+export function serializeRevenueRequest(req: TcraRevenueRequest): string {
+  const revenueList = (req?.revenueList ?? []).map((entry) => ({
+    msgInfo: {
+      timestamp: entry.msgInfo.timestamp,
+      msgId: entry.msgInfo.msgId,
+      operationCode: entry.msgInfo.operationCode,
+      operatorCode: entry.msgInfo.operatorCode,
+    },
+    txnInfo: {
+      eventTimestamp: entry.txnInfo.eventTimestamp,
+      revenueTypeCode: entry.txnInfo.revenueTypeCode,
+      revenueCategory: entry.txnInfo.revenueCategory,
+      amount: entry.txnInfo.amount,
+    },
+  }));
+
+  return JSON.stringify({ revenueList });
+}
+
 interface TcraClientOptions {
   baseUrl?: string;
   timeout?: number;
@@ -66,9 +94,11 @@ interface TcraHttpResponse {
  * POST a JSON body using Node's https client.
  *
  * The TCRA gateway (196.32.240.66:8443) presents a self-signed certificate
- * whose CN does not match the address, so certificate verification is disabled
- * for this connection only. The request still runs over the established VPN
- * and every body is signed with the TCRA key.
+ * whose CN does not match the address. Certificate verification is relaxed only
+ * for hosts explicitly allowlisted in `TCRA_TLS_INSECURE_HOSTS` (the gateway
+ * address by default); all other HTTPS calls keep normal certificate checks.
+ * The request still runs over the established VPN and every body is signed
+ * with the TCRA key.
  */
 function postJson(
   url: string,
@@ -78,6 +108,14 @@ function postJson(
 ): Promise<TcraHttpResponse> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
+    // Certificate verification is only relaxed for the explicitly listed TCRA
+    // hosts (comma separated). Every other host keeps normal TLS checks.
+    const insecureHosts = (process.env.TCRA_TLS_INSECURE_HOSTS ?? "196.32.240.66")
+      .split(",")
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean);
+    const rejectUnauthorized = !insecureHosts.includes(target.hostname.toLowerCase());
+
     const req = https.request(
       {
         hostname: target.hostname,
@@ -88,7 +126,7 @@ function postJson(
           ...headers,
           "Content-Length": Buffer.byteLength(body),
         },
-        rejectUnauthorized: false,
+        rejectUnauthorized,
         timeout,
       },
       (res) => {
@@ -173,5 +211,13 @@ export function createTcraClient(opts?: TcraClientOptions) {
     return res.json<TcraSnapshotResponse>();
   }
 
-  return { pushEvents, pushSnapshot };
+  async function pushRevenue(req: TcraRevenueRequest): Promise<TcraRevenueResponse> {
+    const res = await send("/v1/api/revenue", serializeRevenueRequest(req));
+    if (!res.ok) {
+      throw new Error(`TCRA revenue API error: ${res.status} ${res.statusText} ${res.body.slice(0, 300)}`);
+    }
+    return res.json<TcraRevenueResponse>();
+  }
+
+  return { pushEvents, pushSnapshot, pushRevenue };
 }

@@ -1,0 +1,32 @@
+"use client";
+
+import { useEffect } from "react";
+
+export function PwaRegistration() {
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    if (process.env.NODE_ENV !== "production") return;
+
+    const register = () =>
+      navigator.serviceWorker.register("/sw.js", {
+        scope: "/",
+        updateViaCache: "none",
+      });
+
+    register().catch((error) => {
+      console.error("[PWA] Service worker registration failed", error);
+    });
+
+    // Keep the installed app current after a deployment without forcing a
+    // reload while an operator is in the middle of a workflow action.
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") return;
+      navigator.serviceWorker.getRegistration().then((registration) => {
+        registration?.update().catch(() => undefined);
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  return null;
+}

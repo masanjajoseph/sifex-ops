@@ -3,6 +3,14 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 
 interface OfflineData extends DBSchema {
+  trackingResults: {
+    key: string;
+    value: {
+      query: string;
+      lastSynced: number;
+      data: any;
+    };
+  };
   shipments: {
     key: string;
     value: {
@@ -111,7 +119,7 @@ interface OfflineData extends DBSchema {
 class OfflineStorage {
   private db: IDBPDatabase<OfflineData> | null = null;
   private readonly dbName = 'sifex-offline';
-  private readonly version = 2;
+  private readonly version = 3;
   private initPromise: Promise<void> | null = null;
 
   async init(): Promise<void> {
@@ -143,6 +151,9 @@ class OfflineStorage {
               db.createObjectStore('assignments', { keyPath: 'id' });
             }
           }
+          if (oldVersion < 3 && !db.objectStoreNames.contains('trackingResults')) {
+            db.createObjectStore('trackingResults', { keyPath: 'query' });
+          }
         },
       });
     })();
@@ -165,6 +176,21 @@ class OfflineStorage {
       lastSynced: Date.now(),
       data: shipment,
     });
+  }
+
+  async saveTrackingResult(query: string, data: any): Promise<void> {
+    const db = await this.ensureInit();
+    await db.put('trackingResults', {
+      query: query.trim().toUpperCase(),
+      lastSynced: Date.now(),
+      data,
+    });
+  }
+
+  async getTrackingResult(query: string): Promise<{ data: any; lastSynced: number } | undefined> {
+    const db = await this.ensureInit();
+    const record = await db.get('trackingResults', query.trim().toUpperCase());
+    return record ? { data: record.data, lastSynced: record.lastSynced } : undefined;
   }
 
   async getShipment(id: string): Promise<any | undefined> {
@@ -360,7 +386,7 @@ class OfflineStorage {
 
   async clearAll(): Promise<void> {
     const db = await this.ensureInit();
-    const storeNames = ['shipments', 'invoices', 'deliveries', 'inventory', 'customers', 'documents', 'scans', 'assignments', 'syncQueue'] as const;
+    const storeNames = ['trackingResults', 'shipments', 'invoices', 'deliveries', 'inventory', 'customers', 'documents', 'scans', 'assignments', 'syncQueue'] as const;
     const tx = db.transaction(storeNames, 'readwrite');
     for (const store of storeNames) {
       await tx.objectStore(store).clear();

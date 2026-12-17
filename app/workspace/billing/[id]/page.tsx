@@ -1,4 +1,5 @@
 'use client';
+// billing-charges-safe-v3
 
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -244,7 +245,9 @@ export default function BillingDetailPage() {
   const cargoDesc = bill.houseAWB?.description || '';
   const hwbTrk = bill.houseAWB?.trackingNumber || bill.houseAWB?.houseAWBNumber || '';
   const mawbNum = bill.houseAWB?.masterAWB?.awbNumber || '';
-  const items: InvoiceItem[] = bill.billingCharges.map((c) => ({
+  const charges = Array.isArray((bill as any).billingCharges) ? (bill as any).billingCharges : Array.isArray((bill as any).charges) ? (bill as any).charges : [];
+  const payments = Array.isArray((bill as any).payments) ? (bill as any).payments : [];
+  const items: InvoiceItem[] = charges.map((c: any) => ({
     product: cargoDesc ? `${cargoDesc} (${hwbTrk} - ${mawbNum})` : c.description || c.type.replace(/_/g, ' '),
     price: c.amount,
     qty: 1,

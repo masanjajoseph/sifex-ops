@@ -6,6 +6,7 @@ import { hasPermission } from "@/lib/permissions";
 import { syncWorkflowStage } from "@/features/cargo/workflows/workflow-stage.workflow";
 import { workflowEngine } from "@/lib/workflow-engine";
 import { WorkflowModule } from "@/lib/workflow-engine/types";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -28,12 +29,31 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
     return apiError(new Error("Invalid manual payment method"), 400);
   }
 
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing/${id}/pay`, {
+      method: "POST",
+      body: JSON.stringify({ status: "paid", paymentMethod, reference }),
+      user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: (session.user as any).roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   const record = await prisma.billingRecord.findUnique({ where: { id, deletedAt: null } });
   if (!record) {
     return apiError(new NotFoundError("Billing record"));
   }
 
   const paidAmount = record.totalAmount;
+  const [latestRate, settings] = await Promise.all([
+    prisma.exchangeRateSnapshot.findFirst({ orderBy: { validAt: "desc" }, select: { rates: true } }),
+    prisma.systemSettings.findFirst({ select: { exchangeRate: true } }),
+  ]);
+  const snapshotRate = latestRate?.rates && typeof latestRate.rates === "object"
+    ? Number((latestRate.rates as Record<string, unknown>).exchangeRate)
+    : NaN;
+  const exchangeRate = Number.isFinite(snapshotRate) && snapshotRate > 0
+    ? snapshotRate
+    : settings?.exchangeRate || 1;
 
   await prisma.payment.create({
     data: {
@@ -42,7 +62,7 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
       currency: record.currency,
       paymentMethod,
       reference: reference || `${paymentMethod}-${Date.now()}`,
-      exchangeRate: 1.0,
+      exchangeRate,
       processedById: session.user.id,
       paymentDate: new Date(),
     },
@@ -105,7 +125,9 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
 
   // Simplified flow: the MAWB normally stays in WAREHOUSE while each HAWB is
   // charged individually. Payment therefore has to hand that single HAWB to
-  // delivery on its own, otherwise the delivery team never sees it.
+  // delivery on its own, otherwise the delivery team never sees it. This is
+  // the only place the payment routes create a delivery task, and it is
+  // idempotent so re-confirming a payment can never create a duplicate.
   if (record.houseAWBId) {
     const existingTask = await prisma.deliveryTask.findFirst({
       where: { houseAWBId: record.houseAWBId, deletedAt: null },
@@ -124,7 +146,9 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
           taskNumber: `TASK-${String(taskCount + 1).padStart(6, "0")}`,
           houseAWBId: record.houseAWBId,
           masterAWBId: record.masterAWBId,
+          customerId: record.customerId,
           customerName: hawb?.receiver?.name || null,
+          customerPhone: hawb?.receiver?.phone || null,
           deliveryAddress: hawb?.receiver?.address || null,
           status: "WAITING_ASSIGNMENT",
           createdById: session.user.id,

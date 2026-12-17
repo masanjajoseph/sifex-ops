@@ -97,6 +97,10 @@ export default function BillingPage() {
 
   const handleReceivePayment = async () => {
     if (!payRecord || paySaving) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setPayError('Payment confirmation requires an internet connection. Reconnect and try again.');
+      return;
+    }
     setPaySaving(true);
     setPayError('');
     try {
@@ -242,7 +246,7 @@ export default function BillingPage() {
                 <option value="LIPA_NAMBA">Lipa Namba</option>
               </select>
             </div>
-            <PinInput value={payPin} onChange={setPayPin} length={5} label="Signature PIN" error={!!payError} errorMessage={payError || undefined} disabled={paySaving} />
+            <PinInput value={payPin} onChange={setPayPin} length={4} label="Signature PIN" error={!!payError} errorMessage={payError || undefined} disabled={paySaving} />
             <Button className="w-full bg-[#d00020] text-white hover:bg-[#d00020]/90" onClick={handleReceivePayment} disabled={paySaving || payPin.length < 4}>
               {paySaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
               {paySaving ? 'Processing...' : 'Confirm Payment'}
@@ -268,7 +272,7 @@ export default function BillingPage() {
                   <option value="LIPA_NAMBA">Lipa Namba</option>
                 </select>
               </div>
-              <PinInput value={payPin} onChange={setPayPin} length={5} label="Signature PIN" error={!!payError} errorMessage={payError || undefined} disabled={paySaving} />
+              <PinInput value={payPin} onChange={setPayPin} length={4} label="Signature PIN" error={!!payError} errorMessage={payError || undefined} disabled={paySaving} />
               {payError && <p className="flex items-center gap-1 text-xs text-red-500"><AlertCircle className="h-3 w-3" /> {payError}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="outline" size="sm" onClick={() => { setPayRecord(null); setPayPin(''); setPayError(''); }}>Cancel</Button>

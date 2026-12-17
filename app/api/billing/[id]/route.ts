@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { billingService } from "@/features/cargo/billing/billing.service";
 import { syncWorkflowStage } from "@/features/cargo/workflows/workflow-stage.workflow";
 import { createAuditLog } from "@/services/audit";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,14 @@ export const GET = withErrorHandler(async (req: NextRequest, { params }: { param
   }
 
   const { id } = await params;
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing/${id}`, {
+      method: "GET",
+      user: { id: session.user.id!, email: session.user.email, permissions: (session.user as any).permissions || [], roles: (session.user as any).roles || [], departmentId: (session.user as any).departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   const record = await prisma.billingRecord.findUnique({
     where: { id, deletedAt: null },
     include: {
@@ -88,13 +97,22 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
   }
 
   const { id } = await params;
+  const body = await req.json();
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: (session.user as any).permissions || [], roles: (session.user as any).roles || [], departmentId: (session.user as any).departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   const existing = await prisma.billingRecord.findUnique({ where: { id, deletedAt: null } });
 
   if (!existing) {
     return apiError(new NotFoundError("Billing record"));
   }
-
-  const body = await req.json();
 
   if (body.status) {
     const updateData: Record<string, unknown> = { status: body.status };
@@ -209,13 +227,23 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
   }
 
   const { id } = await params;
+  const body = await req.json();
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing/${id}/pay`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      user: { id: session.user.id!, email: session.user.email, permissions: (session.user as any).permissions || [], roles: (session.user as any).roles || [], departmentId: (session.user as any).departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
   const existing = await prisma.billingRecord.findUnique({ where: { id, deletedAt: null } });
 
   if (!existing) {
     return apiError(new NotFoundError("Billing record"));
   }
 
-  const body = await req.json();
   const { status, paymentMethod, reference } = body;
   const validStatuses = ["paid", "credited"];
   if (!validStatuses.includes(status)) {
@@ -281,6 +309,50 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
         paymentMethod: paymentMethod.toUpperCase() as any,
       },
     });
+  }
+
+  // Both payment endpoints must hand the HAWB to delivery through a single,
+  // idempotent task. The Workflow Engine may already have created one via its
+  // BillingRecord transition, so only create a task when none exists.
+  if (existing.houseAWBId && newStatus === "PAID") {
+    const existingTask = await prisma.deliveryTask.findFirst({
+      where: { houseAWBId: existing.houseAWBId, deletedAt: null },
+      select: { id: true },
+    });
+
+    if (!existingTask) {
+      const hawb = await prisma.houseAWB.findUnique({
+        where: { id: existing.houseAWBId },
+        include: { receiver: true },
+      });
+      const taskCount = await prisma.deliveryTask.count();
+
+      await prisma.deliveryTask.create({
+        data: {
+          taskNumber: `TASK-${String(taskCount + 1).padStart(6, "0")}`,
+          houseAWBId: existing.houseAWBId,
+          masterAWBId: existing.masterAWBId,
+          customerId: existing.customerId,
+          customerName: hawb?.receiver?.name || null,
+          customerPhone: hawb?.receiver?.phone || null,
+          deliveryAddress: hawb?.receiver?.address || null,
+          status: "WAITING_ASSIGNMENT",
+          createdById: session.user.id,
+        },
+      });
+
+      // Mirror the primary payment path: the HAWB waits in the warehouse
+      // until a rider starts the delivery, so it stays visible there.
+      await prisma.houseAWB.update({
+        where: { id: existing.houseAWBId },
+        data: {
+          billingStatus: "PAID",
+          cargoStatus: "AWAITING_DELIVERY",
+          workflowStatus: "PAID",
+          workflowStage: "WAREHOUSE",
+        },
+      });
+    }
   }
 
   await prisma.trackingEvent.create({

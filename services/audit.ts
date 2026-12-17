@@ -23,9 +23,20 @@ export interface AuditParams {
   browser?: string;
 }
 
-export async function createAuditLog(params: AuditParams): Promise<void> {
+/**
+ * Minimal Prisma surface needed to persist an audit entry. Both the root
+ * client and an interactive-transaction client satisfy this, so audit writes
+ * can participate in the same transaction as the workflow transition.
+ */
+type AuditClient = Pick<typeof prisma, "auditLog">;
+
+export async function createAuditLog(
+  params: AuditParams,
+  client?: AuditClient,
+): Promise<void> {
+  const db = client ?? prisma;
   try {
-    await prisma.auditLog.create({
+    await db.auditLog.create({
       data: {
         userId: params.userId,
         action: params.action,

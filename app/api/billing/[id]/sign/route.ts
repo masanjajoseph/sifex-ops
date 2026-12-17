@@ -1,8 +1,9 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler, NotFoundError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { compare } from "bcryptjs";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,15 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: { para
 
   const { id } = await params;
   const { pin } = await req.json();
+
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch(`/api/v2/billing/${id}/sign`, {
+      method: "POST",
+      body: JSON.stringify({ pin }),
+      user: { id: session.user.id!, email: session.user.email, permissions: (session.user as any).permissions || [], roles: (session.user as any).roles || [], departmentId: (session.user as any).departmentId || null, branchId: (session.user as any).branchId || null },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
   if (!pin || typeof pin !== "string") return apiError(new Error("PIN is required"), 400);
 
   const user = await prisma.user.findUnique({

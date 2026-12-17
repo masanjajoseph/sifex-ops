@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/DataTable';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { useWorkflowQueueSubscription } from '@/hooks/useRealtimeSubscription';
+import { postWorkflowAction } from '@/lib/pwa/workflow-client';
 
 interface DashboardStats {
   waitingAssignment: number;
@@ -110,12 +111,8 @@ export default function DeliveryPage() {
 
   const handleAction = async (action: string, entityId: string) => {
     try {
-      await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entityType: 'DeliveryTask', entityId, action }),
-      });
-      fetchData();
+      const result = await postWorkflowAction({ entityType: 'DeliveryTask', entityId, action });
+      if (result.ok && !result.queued) fetchData();
     } catch {}
   };
 
@@ -142,24 +139,19 @@ export default function DeliveryPage() {
     setAssignSaving(true);
     setAssignError('');
     try {
-      const res = await fetch('/api/workflow', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          entityType: 'DeliveryTask',
-          entityId: assignTaskId,
-          action: 'ASSIGN_RIDER',
-          metadata: { riderId: selectedRiderId },
-        }),
+      const result = await postWorkflowAction({
+        entityType: 'DeliveryTask',
+        entityId: assignTaskId,
+        action: 'ASSIGN_RIDER',
+        metadata: { riderId: selectedRiderId },
       });
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        setAssignError(j.error || j.message || 'Failed to assign rider');
+      if (!result.ok) {
+        setAssignError(result.error || 'Failed to assign rider');
         return;
       }
       setAssignTaskId(null);
       setSelectedRiderId('');
-      await fetchData();
+      if (!result.queued) await fetchData();
     } catch {
       setAssignError('Failed to assign rider');
     } finally {

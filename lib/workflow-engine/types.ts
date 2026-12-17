@@ -8,7 +8,8 @@ export enum WorkflowModule {
 
 export enum ExportWorkflowStatus {
   // Simplified SIFEX export flow:
-  // ACCEPTED → ASSIGNED (HAWBs) → MANIFESTED / LOADED (either order) → DEPARTED → IN_TRANSIT
+  // ACCEPTED (HAWBs not attached to a MAWB) → LOADED → MANIFESTED → DEPARTED → IN_TRANSIT
+  // ASSIGNED and the older manifest/flight statuses remain for legacy records only.
   ACCEPTED = "ACCEPTED",
   ASSIGNED = "ASSIGNED",
   DEPARTED = "DEPARTED",

@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enterpriseSearch, saveSearchHistory, getRecentSearches } from "@/lib/search";
 import { auth } from "@/lib/auth";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export async function GET(req: NextRequest) {
   const session = await auth();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (isSpringApiEnabled()) {
+    const url = new URL(req.url);
+    const spring = await springApiFetch(`/api/v2/search${url.search}`, { method: "GET", user: { id: session.user.id, email: session.user.email, permissions: session.user.permissions || [], roles: session.user.roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null } });
+    return NextResponse.json(spring.data, { status: spring.status });
   }
 
   const { searchParams } = new URL(req.url);

@@ -12,6 +12,16 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "sifex-prod.s3.amazonaws.com" },
     ],
   },
+  async rewrites() {
+    const springApiUrl = process.env.SPRING_API_URL;
+    if (!springApiUrl) return [];
+    return [
+      {
+        source: "/api/v2/:path*",
+        destination: `${springApiUrl.replace(/\/$/, "")}/api/v2/:path*`,
+      },
+    ];
+  },
   headers: async () => [
     {
       source: "/api/:path*",
@@ -25,6 +35,13 @@ const nextConfig: NextConfig = {
       source: "/api/metrics",
       headers: [
         { key: "Cache-Control", value: "no-store" },
+      ],
+    },
+    {
+      source: "/sw.js",
+      headers: [
+        { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+        { key: "Service-Worker-Allowed", value: "/" },
       ],
     },
   ],

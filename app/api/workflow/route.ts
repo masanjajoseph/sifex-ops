@@ -1,12 +1,12 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler, AppError, NotFoundError } from "@/lib/errors";
 import { workflowEngine } from "@/lib/workflow-engine";
 import { getModuleForStatus, findTransition } from "@/lib/workflow-engine/definitions";
 import { getAvailableActions, ActionContext } from "@/lib/workflow-engine/actions";
 import { WorkflowContext, WorkflowModule } from "@/lib/workflow-engine/types";
-import { CargoStatus, WorkflowStage } from "@/types/cargo-domain";
 import { prisma } from "@/lib/prisma";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
@@ -126,11 +126,28 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiError(new AppError(`No valid transition found for status ${currentStatus} and action ${action}`, 400, "INVALID_TRANSITION"));
   }
 
-  // --- Special handling for ASSIGN_HAWB (bulk attach existing HAWBs) ---
+  // Spring Boot bridge: move workflow execution to /api/v2 when enabled.
+  if (isSpringApiEnabled()) {
+    const spring = await springApiFetch("/api/v2/workflow", {
+      method: "POST",
+      body: JSON.stringify({ entityType, entityId, action, metadata, locationId }),
+      user: {
+        id: session.user.id!,
+        email: session.user.email,
+        permissions: session.user.permissions || [],
+        roles: session.user.roles || [],
+        departmentId: session.user.departmentId || null,
+        branchId: (session.user as any).branchId || null,
+      },
+    });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
+
+  // --- Special handling for ASSIGN_HAWB (load accepted HAWBs into a MAWB) ---
   if (action === "ASSIGN_HAWB" && entityType === "MasterAWB") {
     const hawbIds = Array.isArray(metadata?.hawbIds) ? (metadata.hawbIds as string[]) : [];
     if (hawbIds.length === 0) {
-      return apiError(new AppError("Select at least one House AWB to assign.", 400, "VALIDATION_ERROR"));
+      return apiError(new AppError("Select at least one accepted House AWB to load.", 400, "VALIDATION_ERROR"));
     }
 
     const hawbs = await prisma.houseAWB.findMany({
@@ -147,30 +164,6 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
       return apiError(new AppError(`${attachedElsewhere.length} selected House AWB(s) already belong to another Master AWB.`, 400, "VALIDATION_ERROR"));
     }
 
-    await prisma.houseAWB.updateMany({
-      where: { id: { in: hawbs.map(h => h.id) }, deletedAt: null },
-      data: {
-        masterAWBId: entityId,
-        workflowStatus: "ASSIGNED",
-        cargoStatus: CargoStatus.RCS,
-        workflowStage: WorkflowStage.EXPORT,
-      },
-    });
-
-    // Keep the MAWB totals in sync with everything now inside the bag.
-    const totals = await prisma.houseAWB.aggregate({
-      where: { masterAWBId: entityId, deletedAt: null },
-      _sum: { pieces: true, weight: true, volume: true },
-    });
-    await prisma.masterAWB.update({
-      where: { id: entityId },
-      data: {
-        awbPieces: totals._sum.pieces || 0,
-        awbWeight: totals._sum.weight || 0,
-        volume: totals._sum.volume || 0,
-      },
-    });
-
     const context: WorkflowContext = {
       entityType: entityType as WorkflowContext["entityType"],
       entityId,
@@ -180,9 +173,9 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
       userId: session.user.id!,
       departmentId: session.user.departmentId || undefined,
       userPermissions: session.user.permissions?.length ? session.user.permissions : undefined,
-      hawbToStatus: "ASSIGNED",
+      hawbToStatus: "LOADED",
       relatedHaWbIds: hawbs.map(h => h.id),
-      metadata: { action, assignedHawbCount: hawbs.length, ...(metadata || {}) },
+      metadata: { action, loadedHawbCount: hawbs.length, ...(metadata || {}) },
     };
 
     Object.defineProperty(context, "action", { value: action, enumerable: true });
@@ -233,10 +226,10 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiSuccess(result);
   }
 
-  // --- Special handling for GENERATE_MANIFEST ---
+  // --- Special handling for GENERATE_MANIFEST (marks every HAWB manifested) ---
   if (action === "GENERATE_MANIFEST" && entityType === "MasterAWB") {
-    if (!["ASSIGNED", "LOADED", "MAWB_ASSIGNED"].includes(currentStatus!)) {
-      return apiError(new AppError("Assign House AWBs to this Master AWB before generating a manifest.", 400, "VALIDATION_ERROR"));
+    if (!["LOADED", "MAWB_ASSIGNED"].includes(currentStatus!)) {
+      return apiError(new AppError("Load all House AWBs before manifesting this shipment.", 400, "VALIDATION_ERROR"));
     }
 
     const allHawbs = await prisma.houseAWB.findMany({
@@ -245,13 +238,13 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     });
 
     if (allHawbs.length === 0) {
-      return apiError(new AppError("No House AWBs attached. Assign House AWBs before generating Manifest.", 400, "VALIDATION_ERROR"));
+      return apiError(new AppError("No House AWBs attached. Load House AWBs before manifesting.", 400, "VALIDATION_ERROR"));
     }
 
-    const readyStatuses = ["ASSIGNED", "READY_FOR_MANIFEST", "MANIFESTED", "LOADED"];
+    const readyStatuses = ["LOADED", "MANIFESTED", "READY_FOR_MANIFEST"];
     const notReady = allHawbs.filter(h => !readyStatuses.includes(h.workflowStatus));
     if (notReady.length > 0) {
-      return apiError(new AppError("Assign all House AWBs before generating Manifest.", 400, "VALIDATION_ERROR"));
+      return apiError(new AppError("Load all House AWBs before manifesting this shipment.", 400, "VALIDATION_ERROR"));
     }
 
     const flightId = await resolveFlightId(entityId, metadata);
@@ -277,13 +270,13 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiSuccess(result);
   }
 
-  // --- Departure guard: manifest and loading may happen in either order ---
+  // --- Departure guard: shipment must be manifested before departure ---
   if (action === "DEPART_FLIGHT" && entityType === "MasterAWB") {
-    if (currentStatus === "MANIFESTED" && record.cargoStatus !== "LOADED") {
-      return apiError(new AppError("Complete loading before the flight can depart.", 400, "VALIDATION_ERROR"));
+    if (!["MANIFESTED", "MANIFEST_CREATED", "FLIGHT_ASSIGNED"].includes(currentStatus!)) {
+      return apiError(new AppError("Manifest all House AWBs before the shipment can depart.", 400, "VALIDATION_ERROR"));
     }
-    if (currentStatus === "LOADED" && !record.manifestNumber) {
-      return apiError(new AppError("Generate the manifest before the flight can depart.", 400, "VALIDATION_ERROR"));
+    if (!record.manifestNumber) {
+      return apiError(new AppError("Manifest this shipment before it can depart.", 400, "VALIDATION_ERROR"));
     }
   }
 

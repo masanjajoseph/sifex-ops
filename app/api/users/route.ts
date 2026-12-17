@@ -3,10 +3,21 @@ import { prisma } from "@/lib/prisma";
 import { requirePermission, createAuditLog, apiError } from "@/features/auth/permissions.service";
 import { createUserWithInvitation } from "@/services/invitation";
 import { Prisma } from "@prisma/client";
+import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
+
+function springUser(session: any) {
+  return { id: session.user.id, email: session.user.email, permissions: session.user.permissions || [], roles: session.user.roles || [], departmentId: session.user.departmentId || null, branchId: session.user.branchId || null };
+}
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requirePermission("users.view");
   if (error) return error;
+
+  if (isSpringApiEnabled()) {
+    const url = new URL(request.url);
+    const spring = await springApiFetch(`/api/v2/users${url.search}`, { method: "GET", user: springUser(session) });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
 
   const { searchParams } = new URL(request.url);
   const page = parseInt(searchParams.get("page") || "1");
@@ -103,6 +114,12 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const { session, error } = await requirePermission("users.create");
   if (error) return error;
+
+  if (isSpringApiEnabled()) {
+    const body = await request.json();
+    const spring = await springApiFetch(`/api/v2/users`, { method: "POST", body: JSON.stringify(body), user: springUser(session) });
+    return NextResponse.json(spring.data, { status: spring.status });
+  }
 
   try {
     const body = await request.json();

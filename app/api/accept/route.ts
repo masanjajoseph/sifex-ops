@@ -35,6 +35,10 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
 
   const orgSettings = await prisma.systemSettings.findFirst();
   const trackingPrefix = orgSettings?.trackingPrefix || "SFX";
+  const operationalStations = orgSettings?.operationalStations || [];
+  if (operationalStations.length && (!operationalStations.includes(data.originStationId) || !operationalStations.includes(data.destinationStationId))) {
+    return apiError(new Error("Origin and destination must be selected Active Stations"), 400);
+  }
 
   const houseAWBNumber = generateTrackingNumber("HAWB", trackingPrefix);
   const masterAWBNumber = generateTrackingNumber("MAWB", trackingPrefix);
