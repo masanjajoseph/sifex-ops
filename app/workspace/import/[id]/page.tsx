@@ -158,9 +158,9 @@ export default function ImportOperationsCenter() {
 
   const renderQuickActions = () => actions.length > 0 && (
     <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-gray-50/50 px-5 py-2 dark:border-gray-800 dark:bg-gray-800/30">
-      <span className="text-xs font-medium text-gray-500">Quick Actions:</span>
+      <span className="w-full sm:w-auto sm:mr-2 text-xs font-medium text-gray-500">Quick actions</span>
       {actions.map(a => (
-        <Button key={a.action} size="sm" variant={a.variant || 'default'} className="h-7 text-xs"
+        <Button key={a.action} size="sm" variant={a.variant || 'default'} className="min-h-10 flex-auto text-xs sm:min-h-8 sm:flex-none"
           onClick={() => {
             if (a.confirmMessage) setConfirmAction({ action: a.action, message: a.confirmMessage });
             else handleAction(a.action);

@@ -1,7 +1,6 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
-import { OfflineIndicator } from "@/components/pwa/OfflineIndicator";
 
 export default async function WorkspaceLayout({
   children,
@@ -16,7 +15,6 @@ export default async function WorkspaceLayout({
   return (
     <WorkspaceShell>
       {children}
-      <OfflineIndicator />
     </WorkspaceShell>
   );
 }

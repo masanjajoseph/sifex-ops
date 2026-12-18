@@ -118,9 +118,9 @@ export function OfflineIndicator() {
         {!online ? <CloudOff className="h-4 w-4" /> : <Wifi className="h-4 w-4" />}
         <span>
           {!online
-            ? `Offline${pending ? ` ┬╖ ${pending} queued` : ""}`
+            ? `Offline${pending ? ` · ${pending} queued` : ""}`
             : syncing
-              ? "SyncingΓÇª"
+              ? "Syncing…"
               : conflicts
                 ? `${conflicts} need review`
                 : `${pending} queued`}
@@ -144,7 +144,7 @@ export function OfflineIndicator() {
 
           <div className="flex items-center justify-between">
             <p className="text-sm text-gray-600 dark:text-gray-300">
-              {pending} waiting ┬╖ {conflicts} needing review
+              {pending} waiting · {conflicts} needing review
             </p>
             <Button
               size="sm"

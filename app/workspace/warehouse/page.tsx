@@ -230,15 +230,15 @@ export default function WarehousePage() {
           </div>
         } />
 
-      <div className="grid gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Awaiting Storage" value={stats.awaitingStorage} icon={<Package className="h-5 w-5" />} />
         <StatCard label="Stored" value={stats.stored} icon={<Layers className="h-5 w-5" />} />
         <StatCard label="Waiting Payment" value={stats.waitingPayment} icon={<DollarSign className="h-5 w-5" />} />
         <StatCard label="Stored Today" value={stats.storedToday} icon={<CheckCircle className="h-5 w-5" />} />
       </div>
 
-      <div className="flex items-center gap-4">
-        <div className="flex overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
+        <div className="flex min-w-0 overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
           <button onClick={() => setTab('cargo')} className={`whitespace-nowrap px-4 py-2 text-sm font-medium ${tab === 'cargo' ? 'bg-blue-600 text-white' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800'}`}>Cargo / HAWBs ({warehouseHawbs.length})</button>
           <button onClick={() => setTab('awaiting')} className={`whitespace-nowrap px-4 py-2 text-sm font-medium ${tab === 'awaiting' ? 'bg-blue-600 text-white' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800'}`}>Awaiting Storage ({stats.awaitingStorage})</button>
           <button onClick={() => setTab('stored')} className={`whitespace-nowrap px-4 py-2 text-sm font-medium ${tab === 'stored' ? 'bg-blue-600 text-white' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800'}`}>Stored ({stats.stored})</button>
@@ -259,7 +259,7 @@ export default function WarehousePage() {
               const charged = h.billingStatus === 'PAID';
               const riderAssigned = h.workflowStatus === 'RIDER_ASSIGNED';
               return (
-                <div key={h.id} className="flex items-center justify-between px-5 py-3">
+                <div key={h.id} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
                   <div>
                     <p className="text-sm font-medium text-gray-900 dark:text-white">{h.houseAWBNumber}</p>
                     <p className="text-xs text-gray-500">
@@ -267,7 +267,7 @@ export default function WarehousePage() {
                     </p>
                     {h.description && <p className="text-xs text-gray-400">{h.description}</p>}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge
                       status={charged ? 'success' : 'warning'}
                       label={charged ? (riderAssigned ? 'Rider Assigned' : 'Charged') : 'Pending Charge'}
@@ -295,7 +295,7 @@ export default function WarehousePage() {
         : <div className="divide-y divide-gray-100 dark:divide-gray-800 rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
             {awaitingStorage.map((s: any) => (
               <div key={s.id}>
-                <div className="flex items-center justify-between px-5 py-3">
+                <div className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
                   <div>
                     <p className="text-sm font-medium text-gray-900 dark:text-white">{s.awbNumber}</p>
                     <p className="text-xs text-gray-500">{s.awbPieces} pcs · {s.awbWeight} kg</p>
@@ -316,7 +316,7 @@ export default function WarehousePage() {
         stored.length === 0 ? <EmptyState icon={<Layers className="h-12 w-12" />} title="No stored shipments" description="Stored shipments will appear here." />
         : <div className="divide-y divide-gray-100 dark:divide-gray-800 rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
             {stored.map((s: any) => (
-              <div key={s.id} className="flex items-center justify-between px-5 py-3">
+              <div key={s.id} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
                 <div>
                   <p className="text-sm font-medium text-gray-900 dark:text-white">{s.awbNumber}</p>
                   <p className="text-xs text-gray-500">{s.awbPieces} pcs · {s.awbWeight} kg</p>
@@ -332,7 +332,7 @@ export default function WarehousePage() {
         billing.length === 0 ? <EmptyState icon={<DollarSign className="h-12 w-12" />} title="No pending billing" description="Invoices are awaiting payment." />
         : <div className="divide-y divide-gray-100 dark:divide-gray-800 rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
             {billing.map((s: any) => (
-              <div key={s.id} className="flex items-center justify-between px-5 py-3">
+              <div key={s.id} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
                 <div>
                   <p className="text-sm font-medium text-gray-900 dark:text-white">{s.awbNumber}</p>
                   <p className="text-xs text-gray-500">

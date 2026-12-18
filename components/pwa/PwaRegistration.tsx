@@ -5,7 +5,7 @@ import { useEffect } from "react";
 export function PwaRegistration() {
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
-    if (process.env.NODE_ENV !== "production") return;
+    if (process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_ENABLE_PWA !== "true") return;
 
     const register = () =>
       navigator.serviceWorker.register("/sw.js", {

@@ -169,8 +169,8 @@ function QuickActionBar({
   return (
     <div className="border-b border-gray-100 bg-gray-50/50 dark:border-gray-800 dark:bg-gray-800/30">
       {currentActions.length > 0 && (
-        <div className="flex items-center gap-2 px-5 py-2">
-          <span className="mr-1 text-xs font-medium text-gray-500">Quick Actions:</span>
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+          <span className="w-full sm:mr-2 sm:w-auto text-xs font-medium text-gray-500">Quick actions</span>
           {currentActions.map((a) => {
             const isBusy = busyAction === a.action;
             return (
@@ -178,7 +178,7 @@ function QuickActionBar({
                 key={a.action}
                 size="sm"
                 variant={a.variant}
-                className="h-7 text-xs"
+                className="min-h-10 flex-auto text-xs sm:min-h-8 sm:flex-none"
                 disabled={!!busyAction}
                 onClick={(e) => { e.stopPropagation(); onAction(a.action); }}
               >
@@ -401,7 +401,7 @@ export default function ExportPage() {
         description="Manage the export pipeline from accepted cargo to in-transit shipments"
         breadcrumbs={[{ label: 'Workspace', href: '/workspace' }, { label: 'Export Operations' }]}
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => refresh(false)}>
               <RefreshCw className="mr-1 h-4 w-4" /> Refresh
             </Button>
