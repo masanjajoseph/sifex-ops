@@ -26,10 +26,10 @@ export default function CustomerLoginPage() {
     try {
       const body: any = {};
       if (mode === 'email') {
-        if (!email) { setError('Enter your email'); setLoading(false); return; }
+        if (!email) { setError('Enter your email'); return; }
         body.email = email;
       } else {
-        if (!trackingNumber || !phone) { setError('Enter tracking number and phone'); setLoading(false); return; }
+        if (!trackingNumber || !phone) { setError('Enter tracking number and phone'); return; }
         body.trackingNumber = trackingNumber;
         body.phone = phone;
       }
@@ -73,30 +73,33 @@ export default function CustomerLoginPage() {
           {step === 'input' ? (
             <div className="space-y-4">
               <div className="flex rounded-lg border border-gray-700">
-                <button onClick={() => setMode('email')}
+                <button disabled={loading} onClick={() => setMode('email')}
                   className={`flex-1 px-4 py-2 text-sm font-medium rounded-l-lg ${mode === 'email' ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-white'}`}>Email</button>
-                <button onClick={() => setMode('tracking')}
+                <button disabled={loading} onClick={() => setMode('tracking')}
                   className={`flex-1 px-4 py-2 text-sm font-medium rounded-r-lg ${mode === 'tracking' ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-white'}`}>Tracking + Phone</button>
               </div>
 
               {mode === 'email' ? (
-                <input value={email} onChange={e => setEmail(e.target.value)} type="email" placeholder="your@email.com"
+                <input disabled={loading} value={email} onChange={e => setEmail(e.target.value)} type="email" placeholder="your@email.com"
                   className="flex h-10 w-full rounded-lg border border-gray-700 bg-gray-800 px-3 text-sm text-white placeholder-gray-500" />
               ) : (
                 <>
-                  <input value={trackingNumber} onChange={e => setTrackingNumber(e.target.value)} placeholder="Tracking or HAWB number"
+                  <input disabled={loading} value={trackingNumber} onChange={e => setTrackingNumber(e.target.value)} placeholder="Tracking or HAWB number"
                     className="flex h-10 w-full rounded-lg border border-gray-700 bg-gray-800 px-3 text-sm text-white placeholder-gray-500" />
-                  <input value={phone} onChange={e => setPhone(e.target.value)} type="tel" placeholder="Phone number (last 6 digits)"
+                  <input disabled={loading} value={phone} onChange={e => setPhone(e.target.value)} type="tel" placeholder="Phone number (last 6 digits)"
                     className="flex h-10 w-full rounded-lg border border-gray-700 bg-gray-800 px-3 text-sm text-white placeholder-gray-500" />
                 </>
               )}
 
               {error && <p className="flex items-center gap-1 text-xs text-red-400"><AlertCircle className="h-3 w-3" /> {error}</p>}
 
-              <button onClick={sendOtp} disabled={loading}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-purple-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-purple-700 disabled:opacity-50">
-                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                Send OTP <ArrowRight className="h-4 w-4" />
+              <button onClick={sendOtp} disabled={loading} aria-busy={loading} aria-live="polite"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-purple-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-purple-700 disabled:cursor-wait disabled:opacity-80">
+                {loading ? (
+                  <><Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" /> Sending OTP…</>
+                ) : (
+                  <>Send OTP <ArrowRight aria-hidden="true" className="h-4 w-4" /></>
+                )}
               </button>
             </div>
           ) : (
