@@ -24,10 +24,8 @@ public class JwtService {
             @Value("${sifex.security.jwt-issuer}") String issuer,
             @Value("${sifex.security.jwt-expiry-seconds}") long expirySeconds) {
         byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length < 32) {
-            byte[] padded = new byte[32];
-            System.arraycopy(bytes, 0, padded, 0, Math.min(bytes.length, 32));
-            bytes = padded;
+        if (bytes.length < 32 || secret.startsWith("change-me-in-env")) {
+            throw new IllegalStateException("Configure a strong SIFEX_JWT_SECRET (32 bytes minimum)");
         }
         this.key = Keys.hmacShaKeyFor(bytes);
         this.issuer = issuer;
@@ -39,6 +37,7 @@ public class JwtService {
         return Jwts.builder()
                 .issuer(issuer)
                 .subject(userId)
+                .claim("mfa", true)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(expirySeconds)))
                 .claims(Map.of(
@@ -54,6 +53,6 @@ public class JwtService {
     }
 
     public Claims parse(String token) {
-        return Jwts.parser().verifyWith(key).requireIssuer(issuer).build().parseSignedClaims(token).getPayload();
+        return Jwts.parser().verifyWith(key).requireIssuer(issuer).require("mfa", true).build().parseSignedClaims(token).getPayload();
     }
 }

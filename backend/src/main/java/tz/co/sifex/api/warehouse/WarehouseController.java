@@ -46,7 +46,7 @@ public class WarehouseController {
     public ResponseEntity<?> createZone(@RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser user = user(authentication);
         if (user == null) return unauthorized();
-        if (!user.hasPermission("warehouse:zone:create") && !isAdmin(user)) return forbidden();
+        if (!user.hasPermission("warehouse.create") && !isAdmin(user)) return forbidden();
         String code = s(body.get("code")); String name = s(body.get("name"));
         if (code == null || name == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "code and name are required"));
         String stationId = s(body.get("stationId"));
@@ -85,7 +85,7 @@ public class WarehouseController {
     public ResponseEntity<?> createLocation(@RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser user = user(authentication);
         if (user == null) return unauthorized();
-        if (!user.hasPermission("warehouse:location:create") && !isAdmin(user)) return forbidden();
+        if (!user.hasPermission("warehouse.create") && !isAdmin(user)) return forbidden();
         String zoneId = s(body.get("zoneId")); String code = s(body.get("code"));
         if (zoneId == null || code == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "zoneId and code are required"));
         String id = UUID.randomUUID().toString();
@@ -136,7 +136,7 @@ public class WarehouseController {
     public ResponseEntity<?> createInventory(@RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser user = user(authentication);
         if (user == null) return unauthorized();
-        if (!user.hasPermission("warehouse:operation:create") && !isAdmin(user)) return forbidden();
+        if (!user.hasPermission("warehouse.create") && !isAdmin(user)) return forbidden();
         String stationId = s(body.get("stationId"));
         String operation = s(body.get("operation"));
         if (stationId == null || operation == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "stationId and operation are required"));

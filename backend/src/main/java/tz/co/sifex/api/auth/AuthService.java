@@ -6,6 +6,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tz.co.sifex.api.security.JwtService;
+import tz.co.sifex.api.security.StaffMfa;
 
 import java.util.List;
 import java.util.Map;
@@ -14,11 +15,13 @@ import java.util.Map;
 public class AuthService {
     private final NamedParameterJdbcTemplate jdbc;
     private final JwtService jwtService;
+    private final StaffMfa mfa;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
-    public AuthService(NamedParameterJdbcTemplate jdbc, JwtService jwtService) {
+    public AuthService(NamedParameterJdbcTemplate jdbc, JwtService jwtService, StaffMfa mfa) {
         this.jdbc = jdbc;
         this.jwtService = jwtService;
+        this.mfa = mfa;
     }
 
     @Transactional
@@ -41,6 +44,7 @@ public class AuthService {
         if (!passwordEncoder.matches(request.password(), hash)) throw new IllegalArgumentException("Invalid credentials");
 
         String userId = String.valueOf(user.get("id"));
+        if (!mfa.verify(userId, request.code())) throw new IllegalArgumentException("Authenticator verification required");
         List<String> roles = jdbc.query("""
                 select r.code from roles r
                 join user_roles ur on ur.role_id = r.id

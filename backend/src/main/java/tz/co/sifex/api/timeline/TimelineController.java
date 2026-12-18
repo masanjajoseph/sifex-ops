@@ -66,7 +66,9 @@ public class TimelineController {
     public ResponseEntity<?> timeline(@PathVariable String entityType,
                                       @PathVariable String entityId,
                                       Authentication authentication) {
-        if (user(authentication) == null) return unauthorized();
+        AuthenticatedUser actor = user(authentication);
+        if (actor == null) return unauthorized();
+        if (entityType != null && !canView(actor, entityType)) return ResponseEntity.status(403).build();
         if (!"MasterAWB".equals(entityType) && !"HouseAWB".equals(entityType)) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Invalid entity type. Must be MasterAWB or HouseAWB"));
         }
@@ -153,7 +155,9 @@ public class TimelineController {
                                               @RequestParam(required = false) String entityId,
                                               @RequestParam(required = false) String status,
                                               Authentication authentication) {
-        if (user(authentication) == null) return unauthorized();
+        AuthenticatedUser actor = user(authentication);
+        if (actor == null) return unauthorized();
+        if (entityType != null && !canView(actor, entityType)) return ResponseEntity.status(403).build();
         if (entityType == null || entityId == null) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "entityType and entityId are required"));
         }
@@ -239,6 +243,17 @@ public class TimelineController {
         Object lastName = event.get("lastName");
         entry.put("user", firstName != null || lastName != null ? (String.valueOf(firstName) + " " + String.valueOf(lastName)).trim() : null);
         return entry;
+    }
+
+    private boolean canView(AuthenticatedUser actor, String entityType) {
+        return switch (entityType) {
+            case "MasterAWB" -> actor.hasPermission("master-awb.view");
+            case "HouseAWB" -> actor.hasPermission("house-awb.view");
+            case "BillingRecord" -> actor.hasPermission("billing.view");
+            case "DeliveryTask" -> actor.hasPermission("delivery.view");
+            case "Flight" -> actor.hasPermission("flights.view");
+            default -> false;
+        };
     }
 
     private AuthenticatedUser user(Authentication authentication) {

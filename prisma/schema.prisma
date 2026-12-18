@@ -137,6 +137,7 @@ enum CustomsStatus {
 // ============================================
 
 model User {
+  staffMfa StaffMfa?
   id            String     @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
   email         String     @unique
   username      String?    @unique
@@ -2288,4 +2289,16 @@ model TcraSnapshotLog {
   @@index([createdAt])
   @@index([operation])
   @@map("tcra_snapshot_logs")
+}
+
+model StaffMfa {
+  userId          String    @id @map("user_id") @db.Uuid
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  encryptedSecret String    @map("encrypted_secret")
+  pendingUntil    DateTime? @map("pending_until") @db.Timestamptz(6)
+  lastStep        BigInt    @default(-1) @map("last_step")
+  failures        Int       @default(0)
+  blockedUntil    DateTime? @map("blocked_until") @db.Timestamptz(6)
+
+  @@map("staff_mfa")
 }

@@ -4,6 +4,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { allowed } from '@/lib/access';
 import { canReceivePayment, receivePayment } from '../payment';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import {
@@ -81,6 +82,8 @@ export default function BillingDetailPage() {
   const params = useParams();
   const router = useRouter();
   const { data: session } = useSession();
+  const mayPay = session?.user && allowed({ id: session.user.id, roles: session.user.roles ?? [],
+    permissions: session.user.permissions ?? [] }, 'billing.payment');
   const [bill, setBill] = useState<BillingDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -258,7 +261,7 @@ export default function BillingDetailPage() {
     status: bill.status,
   };
 
-  const canPay = canReceivePayment(bill);
+  const canPay = mayPay && canReceivePayment(bill);
 
   return (
     <div className="mx-auto max-w-[210mm] space-y-4 px-4 py-6">

@@ -1,51 +1,50 @@
-import { NextResponse, type NextRequest } from "next/server";
-import { getToken } from "next-auth/jwt";
+import { NextResponse, type NextRequest } from 'next/server';
+import { getToken } from 'next-auth/jwt';
+import { prisma } from '@/lib/prisma';
+import { canCall, canOpen, type Actor } from '@/lib/access';
+
+function redirect(req: NextRequest, path: string) {
+  const url = new URL(path, req.url);
+  const host = req.headers.get('host');
+  if (host) url.host = host;
+  if (req.headers.get('x-forwarded-proto') === 'https') url.protocol = 'https:';
+  return NextResponse.redirect(url);
+}
 
 export async function proxy(req: NextRequest) {
-  const { pathname } = req.nextUrl;
+  const path = decodeURIComponent(req.nextUrl.pathname);
+  const api = path.startsWith('/api/');
+  if (api && (/^\/api\/(auth|signout|customer|public|v2|health|jobs)(\/|$)/.test(path) ||
+      path === '/api/users/accept-invite' || path.startsWith('/api/payments/evpay/') ||
+      (path === '/api/tracking' && req.method === 'GET'))) return NextResponse.next();
 
-  console.log("[auth:middleware] start", { pathname });
+  const secureCookie = req.headers.get('x-forwarded-proto') === 'https' || req.nextUrl.protocol === 'https:';
+  const token = await getToken({ req, secret: process.env.AUTH_SECRET, secureCookie });
+  // Read current grants in one query so role changes apply before the JWT expires.
+  const [actor] = token?.sub && token.mfa === true ? await prisma.$queryRaw<Actor[]>`
+    SELECT u.id::text AS id,
+      array_remove(array_agg(DISTINCT r.code), NULL) AS roles,
+      array_remove(array_agg(DISTINCT p.code), NULL) AS permissions
+    FROM users u JOIN staff_mfa f ON f.user_id=u.id AND f.pending_until IS NULL
+    LEFT JOIN user_roles ur ON ur.user_id=u.id
+    LEFT JOIN roles r ON r.id=ur.role_id
+    LEFT JOIN role_permissions rp ON rp.role_id=r.id
+    LEFT JOIN permissions p ON p.id=rp.permission_id
+    WHERE u.id=${token.sub}::uuid AND u.deleted_at IS NULL AND u.status::text='ACTIVE'
+    GROUP BY u.id` : [];
 
-  // Behind the HTTPS reverse proxy the session cookie is named
-  // __Secure-authjs.session-token, so getToken() must know the request is secure.
-  const isSecure =
-    req.headers.get("x-forwarded-proto") === "https" ||
-    req.nextUrl.protocol === "https:";
+  if (path === '/') return redirect(req, actor ? '/workspace' : '/login');
+  if (path === '/login') return actor ? redirect(req, '/workspace') : NextResponse.next();
+  if (!actor) return api
+    ? NextResponse.json({ success: false, error: 'Sign in required' }, { status: 401 })
+    : redirect(req, '/login?callbackUrl=' + encodeURIComponent(path));
 
-  const token = await getToken({
-    req,
-    secret: process.env.AUTH_SECRET,
-    secureCookie: isSecure,
-  });
-
-  const isLoggedIn = !!token;
-  console.log("[auth:middleware] token present:", isLoggedIn);
-
-  // Root path: redirect based on auth state
-  if (pathname === "/") {
-    const dest = isLoggedIn ? "/workspace" : "/login";
-    console.log("[auth:middleware] redirect / ->", dest);
-    return NextResponse.redirect(new URL(dest, req.url));
-  }
-
-  // Workspace routes: require auth
-  if (pathname.startsWith("/workspace") && !isLoggedIn) {
-    console.log("[auth:middleware] workspace without auth, redirecting to login");
-    const loginUrl = new URL("/login", req.url);
-    loginUrl.searchParams.set("callbackUrl", pathname);
-    return NextResponse.redirect(loginUrl);
-  }
-
-  // Login routes: redirect to workspace if already logged in
-  if (pathname.startsWith("/login") && isLoggedIn) {
-    console.log("[auth:middleware] already logged in, redirecting to workspace");
-    return NextResponse.redirect(new URL("/workspace", req.url));
-  }
-
-  console.log("[auth:middleware] pass through");
+  const permitted = api ? canCall(actor, path, req.method, req.nextUrl.searchParams)
+    : canOpen(actor, path, req.nextUrl.searchParams);
+  if (!permitted) return api
+    ? NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 })
+    : redirect(req, '/workspace?denied=1');
   return NextResponse.next();
 }
 
-export const config = {
-  matcher: ["/", "/workspace/:path*", "/login/:path*"],
-};
+export const config = { matcher: ['/', '/workspace/:path*', '/login', '/api/:path*'] };

@@ -151,7 +151,7 @@ public class BillingController {
     public ResponseEntity<?> create(@RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser user = user(authentication);
         if (user == null) return unauthorized();
-        if (!user.hasPermission("BILLING:CREATE") && !isAdmin(user)) return forbidden();
+        if (!user.hasPermission("billing.create") && !isAdmin(user)) return forbidden();
         String houseAWBId = s(body.get("houseAWBId"));
         if (houseAWBId == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "houseAWBId is required"));
 

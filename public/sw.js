@@ -1,5 +1,5 @@
-const SHELL_CACHE = "sifex-v2-shell-4";
-const DATA_CACHE = "sifex-v2-data-2";
+const SHELL_CACHE = "sifex-v2-shell-5";
+const DATA_CACHE = "sifex-v2-data-3";
 const SHELL_ASSETS = [
   "/offline",
   "/login",
@@ -62,7 +62,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== SHELL_CACHE && key !== DATA_CACHE)
+            .filter((key) => key.startsWith("sifex-") && key !== SHELL_CACHE && key !== DATA_CACHE)
             .map((key) => caches.delete(key)),
         ),
       ),
@@ -78,9 +78,13 @@ function isCacheableApi(pathname) {
 async function networkFirstNavigation(request) {
   try {
     const response = await fetch(request);
+    if (response.redirected || [401, 403, 404].includes(response.status)) {
+      await caches.open(DATA_CACHE).then(cache => cache.delete(request)).catch(() => undefined);
+      return response;
+    }
     if (response.ok) {
-      const cache = await caches.open(SHELL_CACHE);
-      cache.put(request, response.clone()).catch(() => undefined);
+      const cache = await caches.open(DATA_CACHE);
+      await cache.put(request, response.clone()).catch(() => undefined);
       return response;
     }
     // A reverse proxy reports 5xx when the app server is unreachable; that is
@@ -104,9 +108,13 @@ async function networkFirstNavigation(request) {
 async function networkFirstApi(request) {
   try {
     const response = await fetch(request);
+    if (response.redirected || [401, 403, 404].includes(response.status)) {
+      await caches.open(DATA_CACHE).then(cache => cache.delete(request)).catch(() => undefined);
+      return response;
+    }
     if (response.ok) {
       const cache = await caches.open(DATA_CACHE);
-      cache.put(request, response.clone()).catch(() => undefined);
+      await cache.put(request, response.clone()).catch(() => undefined);
       return response;
     }
     // Treat gateway/server failures like being offline: serve the last known
@@ -179,7 +187,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (["script", "style", "image", "font"].includes(request.destination)) {
+  if (url.pathname === "/manifest.webmanifest" || ["script", "style", "image", "font"].includes(request.destination)) {
     event.respondWith(cacheFirstAsset(request));
   }
 });

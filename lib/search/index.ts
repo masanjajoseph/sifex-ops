@@ -191,7 +191,7 @@ function buildSearchWhere(query: string, searchFields: string[]): any {
   };
 }
 
-export async function enterpriseSearch(params: SearchParams): Promise<SearchResponse> {
+export async function enterpriseSearch(params: SearchParams, permitted: (type: string) => boolean): Promise<SearchResponse> {
   const start = Date.now();
   const { query, entityType, limit = 20, offset = 0 } = params;
 
@@ -206,6 +206,7 @@ export async function enterpriseSearch(params: SearchParams): Promise<SearchResp
   const allResults: SearchResult[] = [];
 
   for (const config of configs) {
+    if (!permitted(config.entityType)) continue;
     try {
       const where = buildSearchWhere(query, config.searchFields);
       const items = await config.query(where, limit, 0);

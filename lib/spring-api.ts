@@ -28,6 +28,7 @@ export async function springApiFetch<T = any>(
 
   if (init.user?.id) {
     const token = await new SignJWT({
+      mfa: true,
       email: init.user.email || "",
       roles: init.user.roles || [],
       permissions: init.user.permissions || [],

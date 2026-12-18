@@ -31,7 +31,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     const spring = await springApiFetch(`/api/v2/warehouse/locations`, { method: "POST", body: JSON.stringify(body), user: springUser(session) });
     return NextResponse.json(spring.data, { status: spring.status });
   }
-  if (!hasPermission(session, "warehouse:location:create")) return apiError(new Error("Forbidden"), 403);
+  if (!hasPermission(session, "warehouse.create")) return apiError(new Error("Forbidden"), 403);
   if (!body.zoneId || !body.code) return apiError(new Error("zoneId and code are required"), 400);
   const location = await prisma.storageLocation.create({ data: { zoneId: body.zoneId, code: body.code, barcode: body.barcode || `${body.code}-${Date.now()}`, maxWeight: body.maxWeight || 0 } });
   return apiSuccess(location, 201);

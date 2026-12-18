@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(properties = {
+	"sifex.security.jwt-secret=test-only-jwt-secret-for-isolated-spring-test",
 	// Keep the smoke test independent of a live database: the datasource and
 	// JPA auto-configuration are excluded together so that the shared
 	// EntityManager factory is never requested.

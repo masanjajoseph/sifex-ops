@@ -1,4 +1,5 @@
 'use client';
+import { useSession } from 'next-auth/react';
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
@@ -12,6 +13,7 @@ import { FilterBar } from '@/components/ui/FilterBar';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { PaymentPin } from './PaymentPin';
+import { allowed } from '@/lib/access';
 import { canReceivePayment, receivePayment } from './payment';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
@@ -66,6 +68,9 @@ const statusOptions = [
 ];
 
 export default function BillingPage() {
+  const { data: session } = useSession();
+  const mayPay = session?.user && allowed({ id: session.user.id, roles: session.user.roles ?? [],
+    permissions: session.user.permissions ?? [] }, 'billing.payment');
   const router = useRouter();
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [records, setRecords] = useState<BillingRecord[]>([]);
@@ -193,7 +198,7 @@ export default function BillingPage() {
                   {r.signedById && <StatusBadge status="success" label="Signed" />}
                 </div>
                 <div className="col-span-2 flex flex-wrap items-center justify-end gap-1 xl:col-span-1" onClick={e => e.stopPropagation()}>
-                  {canReceivePayment(r) && (
+                  {mayPay && canReceivePayment(r) && (
                     <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => { setPayRecord(r); setPayMethod('CASH'); setPayPin(''); setPayError(''); }}>
                       <DollarSign className="mr-1 h-3 w-3" /> Receive Payment
                     </Button>

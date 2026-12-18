@@ -22,7 +22,7 @@ export async function clearOfflineData(): Promise<void> {
     if (typeof caches !== "undefined") {
       const keys = await caches.keys();
       await Promise.all(
-        keys.filter((key) => key.startsWith("sifex-")).map((key) => caches.delete(key)),
+        keys.filter((key) => key.startsWith("sifex-") && !key.startsWith("sifex-v2-shell-5")).map((key) => caches.delete(key)),
       );
     }
   } catch {

@@ -2,12 +2,14 @@ import NextAuth, { type Session } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/prisma";
+import { verifyMfa } from "@/lib/staff-mfa";
 import { compare } from "bcryptjs";
 import { z } from "zod";
 
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(6),
+  code: z.string().regex(/^\d{6}$/),
 });
 
 const {
@@ -33,6 +35,7 @@ const {
     Credentials({
       credentials: {
         email: { label: "Email", type: "email" },
+        code: { label: "Authenticator code", type: "text" },
         password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
@@ -61,7 +64,7 @@ const {
           },
         });
 
-        if (!user || user.status === "DISABLED" || user.deletedAt) {
+        if (!user || user.status !== "ACTIVE" || user.deletedAt) {
           console.log("[auth] authorize: user not found or disabled", email);
           return null;
         }
@@ -71,6 +74,8 @@ const {
           console.log("[auth] authorize: invalid password", email);
           return null;
         }
+
+        if (!(await verifyMfa(user.id, validated.data.code))) return null;
 
         await prisma.user.update({
           where: { id: user.id },
@@ -93,63 +98,57 @@ const {
       console.log("[auth] jwt callback start", { hasUser: !!user, trigger });
 
       if (user) {
+        token.mfa = true;
         token.email = user.email;
         token.roleId = user.role;
         token.workspaceId = user.branchId;
         token.sessionId = crypto.randomUUID();
       }
 
-      const shouldRefreshProfile =
-        !!user ||
-        trigger === "update" ||
-        !token.permissionsFetchedAt ||
-        Date.now() - Number(token.permissionsFetchedAt) > 5 * 60 * 1000;
-
-      if (shouldRefreshProfile && token.sub) {
-        const dbUser = await prisma.user.findUnique({
-          where: { id: token.sub as string },
-          select: {
-            email: true,
-            firstName: true,
-            lastName: true,
-            avatar: true,
-            branchId: true,
-            departmentId: true,
-            status: true,
-            passwordResetRequired: true,
-            position: { select: { name: true } },
-            userRoles: {
-              select: {
-                role: {
-                  select: {
-                    code: true,
-                    rolePermissions: { select: { permission: { select: { code: true } } } },
-                  },
+      if (token.mfa !== true || !token.sub) return null;
+      const dbUser = await prisma.user.findUnique({
+        where: { id: token.sub as string },
+        select: {
+          email: true,
+          firstName: true,
+          lastName: true,
+          avatar: true,
+          branchId: true,
+          departmentId: true,
+          status: true,
+          deletedAt: true,
+          passwordResetRequired: true,
+          position: { select: { name: true } },
+          userRoles: {
+            select: {
+              role: {
+                select: {
+                  code: true,
+                  rolePermissions: { select: { permission: { select: { code: true } } } },
                 },
               },
             },
-            userStations: { select: { stationId: true } },
           },
-        });
-        if (dbUser) {
-          const permSet = new Set<string>();
-          for (const ur of dbUser.userRoles) {
-            for (const rp of ur.role.rolePermissions) permSet.add(rp.permission.code);
-          }
-          token.email = dbUser.email;
-          token.name = `${dbUser.firstName} ${dbUser.lastName}`.trim();
-          token.picture = dbUser.avatar;
-          token.roles = dbUser.userRoles.map((ur) => ur.role.code);
-          token.permissions = Array.from(permSet);
-          token.stations = dbUser.userStations.map((us) => us.stationId);
-          token.branchId = dbUser.branchId;
-          token.departmentId = dbUser.departmentId;
-          token.status = dbUser.status;
-          token.passwordResetRequired = dbUser.passwordResetRequired;
-          token.positionName = dbUser.position?.name ?? null;
-          token.permissionsFetchedAt = Date.now();
-        }
+          userStations: { select: { stationId: true } },
+        },
+      });
+      if (!dbUser || dbUser.deletedAt || dbUser.status !== "ACTIVE") return null;
+      const permSet = new Set<string>();
+      for (const ur of dbUser.userRoles) {
+        for (const rp of ur.role.rolePermissions) permSet.add(rp.permission.code);
       }
+      token.email = dbUser.email;
+      token.name = `${dbUser.firstName} ${dbUser.lastName}`.trim();
+      token.picture = dbUser.avatar;
+      token.roles = dbUser.userRoles.map((ur) => ur.role.code);
+      token.permissions = Array.from(permSet);
+      token.stations = dbUser.userStations.map((us) => us.stationId);
+      token.branchId = dbUser.branchId;
+      token.departmentId = dbUser.departmentId;
+      token.status = dbUser.status;
+      token.passwordResetRequired = dbUser.passwordResetRequired;
+      token.positionName = dbUser.position?.name ?? null;
+      token.permissionsFetchedAt = Date.now();
 
       console.log("[auth] jwt callback end");
       return token;

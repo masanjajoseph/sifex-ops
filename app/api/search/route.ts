@@ -1,3 +1,4 @@
+import { allowed } from "@/lib/access";
 import { NextRequest, NextResponse } from "next/server";
 import { enterpriseSearch, saveSearchHistory, getRecentSearches } from "@/lib/search";
 import { auth } from "@/lib/auth";
@@ -30,7 +31,18 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ results: [], groups: [], total: 0, query, took: 0 });
   }
 
-  const results = await enterpriseSearch({ query, entityType, limit, offset });
+  const grants: Record<string, string> = {
+    MasterAWB: "master-awb.view",
+    HouseAWB: "house-awb.view",
+    Flight: "flights.view",
+    Customer: "customers.view",
+    BillingRecord: "billing.view",
+    DeliveryTask: "delivery.view",
+    DeliveryNote: "delivery.view",
+  };
+  const actor = { id: session.user.id, permissions: session.user.permissions ?? [], roles: session.user.roles ?? [] };
+  const results = await enterpriseSearch({ query, entityType, limit, offset },
+    type => Boolean(grants[type]) && allowed(actor, grants[type]));
 
   await saveSearchHistory(session.user.id, query, entityType, results.total).catch(() => {});
 

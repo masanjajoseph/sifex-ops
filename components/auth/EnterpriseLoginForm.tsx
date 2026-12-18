@@ -4,8 +4,8 @@ import { useState, useCallback } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { signIn } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { getSession, signIn } from "next-auth/react";
+import { clearOfflineData } from "@/lib/pwa/clear";
 import { Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -20,11 +20,11 @@ const loginSchema = z.object({
 type LoginFormData = z.infer<typeof loginSchema>;
 
 export function EnterpriseLoginForm() {
-  const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
-  const [remember, setRemember] = useState(false);
+  const [factor, setFactor] = useState<{ qr?: string; key?: string } | null>(null);
+  const [code, setCode] = useState('');
 
   const {
     register,
@@ -36,25 +36,45 @@ export function EnterpriseLoginForm() {
     setServerError(null);
 
     try {
+      if (!factor) {
+        const response = await fetch('/api/auth/mfa', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+        });
+        if (!response.ok) {
+          setServerError(response.status === 401 ? 'Invalid email or password.' : 'Could not start verification. Please try again.');
+          return;
+        }
+        setFactor(await response.json());
+        return;
+      }
       const result = await signIn("credentials", {
         email: data.email,
         password: data.password,
+        code,
         redirect: false,
       });
 
-      if (result?.error) {
-        setServerError("Invalid credentials. Please try again.");
+      if (!result?.ok || result.error) {
+        setCode('');
+        setServerError('Verification failed. Use a fresh code. After five failed attempts wait five minutes.');
         return;
       }
 
-      // Brief pause for session cookie propagation
-      await new Promise((r) => setTimeout(r, 300));
-      router.push("/workspace");
+      const user = (await getSession())?.user;
+      if (!user?.id) throw new Error("Session unavailable");
+      const owner = JSON.stringify([user.id, [...(user.roles ?? [])].sort(), [...(user.permissions ?? [])].sort()]);
+      try {
+        if (localStorage.getItem("sifex-offline-owner") !== owner) await clearOfflineData();
+        localStorage.setItem("sifex-offline-owner", owner);
+      } catch {
+        await clearOfflineData();
+      }
+      window.location.assign("/workspace");
     } catch (err) {
       console.error("[login] signIn failed", err);
       setServerError("Authentication failed. Please try again.");
     }
-  }, [router]);
+  }, [factor, code]);
 
   const checkCapsLock = useCallback((e: React.KeyboardEvent) => {
     setCapsLock(e.getModifierState("CapsLock"));
@@ -63,9 +83,9 @@ export function EnterpriseLoginForm() {
   return (
     <div className="space-y-6">
       <div className="space-y-1">
-        <h2 className="text-2xl font-bold text-foreground tracking-tight">Welcome back</h2>
+        <h2 className="text-2xl font-bold text-foreground tracking-tight">{factor ? 'Two-step verification' : 'Welcome back'}</h2>
         <p className="text-sm text-muted-foreground">
-          Sign in to your Sifex account
+          {factor ? 'Enter the six-digit code from your authenticator app.' : 'Sign in to your Sifex account'}
         </p>
       </div>
 
@@ -84,6 +104,7 @@ export function EnterpriseLoginForm() {
       </AnimatePresence>
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <div hidden={!!factor} className="space-y-4">
         <div className="space-y-2">
           <Label htmlFor="email">Email Address</Label>
           <Input
@@ -145,23 +166,28 @@ export function EnterpriseLoginForm() {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            id="remember"
-            checked={remember}
-            onChange={(e) => setRemember(e.target.checked)}
-            disabled={isSubmitting}
-            className="w-4 h-4 rounded border-border accent-primary cursor-pointer disabled:cursor-not-allowed"
-          />
-          <Label htmlFor="remember" className="text-sm font-normal text-foreground/70 cursor-pointer">
-            Keep me signed in
-          </Label>
         </div>
+        {factor && (
+          <div className="space-y-3">
+            {factor.qr && <>
+              <p className="text-sm">Scan this QR code in Google Authenticator or another TOTP app. Setup expires in 10 minutes.</p>
+              <img className="mx-auto size-44" src={factor.qr} alt="Authenticator setup QR code" />
+              <details className="text-sm"><summary className="cursor-pointer">Enter setup key manually</summary>
+                <code className="break-all">{factor.key}</code>
+              </details>
+            </>}
+            <Label htmlFor="code">Authenticator code</Label>
+            <Input id="code" autoFocus autoComplete="one-time-code" inputMode="numeric" required
+              className="text-center text-lg tracking-[0.35em]" maxLength={6} value={code}
+              onChange={event => setCode(event.target.value.replace(/\D/g, ''))} />
+            <button type="button" disabled={isSubmitting} className="text-sm underline"
+              onClick={() => { setFactor(null); setCode(''); setServerError(null); }}>Back to password</button>
+          </div>
+        )}
 
         <Button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || (!!factor && code.length !== 6)}
           className="w-full h-10"
           size="lg"
         >
@@ -171,7 +197,7 @@ export function EnterpriseLoginForm() {
               <span>Signing in...</span>
             </>
           ) : (
-            <span>Sign In</span>
+            <span>{factor ? 'Verify and sign in' : 'Sign In'}</span>
           )}
         </Button>
       </form>

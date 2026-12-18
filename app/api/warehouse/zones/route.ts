@@ -40,7 +40,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     const spring = await springApiFetch(`/api/v2/warehouse/zones`, { method: "POST", body: JSON.stringify(body), user: springUser(session) });
     return NextResponse.json(spring.data, { status: spring.status });
   }
-  if (!hasPermission(session, "warehouse:zone:create")) return apiError(new Error("Forbidden"), 403);
+  if (!hasPermission(session, "warehouse.create")) return apiError(new Error("Forbidden"), 403);
   let stationId: string | null = body.stationId || null;
   if (!stationId) {
     const userStations = session.user.stations as string[] | undefined;
