@@ -18,3 +18,9 @@ Apply migration `202612180002_driver` to the shared database. Link a staff accou
 - Check existing role assignments during deployment. Permissions are additive. Remove broad delivery or administrator grants from driver-only accounts. The migration adds the two driver grants to RIDER without removing existing grants.
 - Grant `queues`, `documents`, `sla` and `escalations` access explicitly using the corresponding `.view` and `.update` codes. These apply across the respective module. The generic batch endpoint is restricted to administrators.
 - The hosted chat preview disallows service worker installation. Test installation on a supported HTTPS origin or localhost with NEXT_PUBLIC_ENABLE_PWA=true. Driver actions require connectivity.
+
+## Customer OTP and staff password reset
+
+Customer OTP requests (including resend) and staff password reset acknowledge valid input before looking up the account. Next.js runs delivery with `after()`. Deploy on a runtime that supports post-response work and monitor the mail/SMS provider for delivery failures. A successful HTTP response confirms receipt of the request only.
+
+The request limit is five per submitted identifier per flow and twenty per source IP across both flows in ten minutes. Configure the trusted reverse proxy to replace incoming forwarding headers with the actual client address. Set UPSTASH_REDIS_URL and UPSTASH_REDIS_TOKEN for shared limits across replicas. Without Redis or during an outage, counters are local to each process and reset on restart.

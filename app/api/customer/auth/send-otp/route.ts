@@ -1,64 +1,63 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { findCustomerByEmail, findCustomerByPhone, findCustomerByTracking, sendOtp, setTokenCookie } from '@/lib/customer-auth';
+import { after, NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { findCustomerByEmail, findCustomerByPhone, findCustomerByTracking, generateToken, sendOtp, setTokenCookie } from '@/lib/customer-auth';
+import { allowAuthRequest } from '@/lib/auth-request-limit';
 import { sendEmail, otpEmailTemplate } from '@/lib/email';
 import { sendSms } from '@/lib/sms';
 
-export async function POST(req: NextRequest) {
-  try {
-    const { email, phone, trackingNumber } = await req.json();
-    let customer: any = null;
-    let matchedPhone = '';
+const phone = z.string().trim().max(32).refine(value => /^\+?[\d ().-]+$/.test(value) && value.replace(/\D/g, '').length >= 6);
+const input = z.union([
+  z.object({ email: z.string().trim().email().max(254) }).strict(),
+  z.object({ trackingNumber: z.string().trim().min(1).max(128), phone }).strict(),
+  z.object({ phone }).strict(),
+]);
 
-    if (trackingNumber && phone) {
-      const hawb = await findCustomerByTracking(trackingNumber);
-      if (!hawb) return NextResponse.json({ error: 'Tracking number not found' }, { status: 404 });
-      const receiverPhone = hawb.receiver?.phone;
-      const shipperPhone = hawb.shipper?.phone;
-      if (!receiverPhone && !shipperPhone) return NextResponse.json({ error: 'No phone on record' }, { status: 404 });
-      const cleanedPhone = phone.replace(/[^0-9]/g, '');
-      const cleanedReceiver = (receiverPhone || '').replace(/[^0-9]/g, '');
-      const cleanedShipper = (shipperPhone || '').replace(/[^0-9]/g, '');
-      const matchReceiver = cleanedReceiver && cleanedPhone.includes(cleanedReceiver.slice(-6));
-      const matchShipper = cleanedShipper && cleanedPhone.includes(cleanedShipper.slice(-6));
-      if (!matchReceiver && !matchShipper) return NextResponse.json({ error: 'Phone does not match' }, { status: 403 });
-      customer = hawb.receiver && matchReceiver ? hawb.receiver : (hawb.shipper || null);
-      matchedPhone = matchReceiver ? receiverPhone! : (shipperPhone || '');
-    } else if (email) {
-      customer = await findCustomerByEmail(email);
-      if (!customer) return NextResponse.json({ error: 'Email not found' }, { status: 404 });
-    } else if (phone) {
-      customer = await findCustomerByPhone(phone);
-      if (!customer) return NextResponse.json({ error: 'Phone not found' }, { status: 404 });
-    } else {
-      return NextResponse.json({ error: 'Email, phone, or tracking+phone required' }, { status: 400 });
-    }
-
-    const { sessionToken, otp } = await sendOtp(customer.id);
-    const cookie = setTokenCookie(sessionToken);
-
-    if (customer.email) {
-      const html = otpEmailTemplate(otp, 'sign in to the Customer Portal');
-      await sendEmail({
-        to: customer.email,
-        subject: 'Your SIFEX Login Code',
-        html,
-      });
-    }
-
-    // Send OTP via SMS when using tracking+phone method
-    if (trackingNumber && matchedPhone) {
-      await sendSms({
-        phoneNumber: matchedPhone,
-        message: `Your SIFEX login code is: ${otp}. Valid for 10 minutes.`,
-        entityType: 'Customer',
-        entityId: customer.id,
-      });
-    }
-
-    return NextResponse.json({ success: true, message: 'OTP sent' }, {
-      headers: { 'Set-Cookie': cookie },
+async function deliver(details: z.infer<typeof input>, token: string) {
+  let customer;
+  if ('trackingNumber' in details) {
+    const shipment = await findCustomerByTracking(details.trackingNumber);
+    const digits = details.phone.replace(/\D/g, '');
+    customer = [shipment?.receiver, shipment?.shipper].find(person => {
+      const stored = person?.phone?.replace(/\D/g, '');
+      return stored && stored.length >= 6 && (digits === stored || digits === stored.slice(-6));
     });
-  } catch (e) {
-    return NextResponse.json({ error: 'Failed to send OTP' }, { status: 500 });
+  } else {
+    customer = 'email' in details
+      ? await findCustomerByEmail(details.email)
+      : await findCustomerByPhone(details.phone);
   }
+  if (!customer?.isActive || customer.deletedAt) return;
+
+  const { otp } = await sendOtp(customer.id, token);
+  await Promise.all([
+    customer.email && sendEmail({
+      to: customer.email, subject: 'Your SIFEX Login Code',
+      html: otpEmailTemplate(otp, 'sign in to the Customer Portal'),
+    }),
+    'trackingNumber' in details && customer.phone && sendSms({
+      phoneNumber: customer.phone, message: `Your SIFEX login code is: ${otp}. Valid for 10 minutes.`,
+      entityType: 'Customer', entityId: customer.id,
+    }),
+  ]);
+}
+
+export async function POST(req: NextRequest) {
+  const parsed = input.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: 'Check your email or tracking and phone details.' }, { status: 400 });
+  const details = parsed.data;
+  const destination = 'email' in details ? details.email : 'trackingNumber' in details
+    ? details.trackingNumber : details.phone.replace(/\D/g, '');
+  if (!(await allowAuthRequest(req, 'otp:' + destination))) {
+    return NextResponse.json({ error: 'Too many requests. Try again in 10 minutes.' }, { status: 429 });
+  }
+
+  // A random cookie is issued for every request. Only matched accounts get a database session.
+  const token = generateToken();
+  after(async () => {
+    try { await deliver(details, token); }
+    catch { console.error('[customer-auth] OTP delivery failed'); }
+  });
+  return NextResponse.json({
+    success: true, message: 'If these details match an account, a verification code will be sent to your registered contact.',
+  }, { headers: { 'Set-Cookie': setTokenCookie(token), 'Cache-Control': 'no-store' } });
 }

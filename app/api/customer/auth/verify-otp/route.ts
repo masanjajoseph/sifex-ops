@@ -4,13 +4,14 @@ import { verifyOtp, getTokenFromCookie, setTokenCookie } from '@/lib/customer-au
 export async function POST(req: NextRequest) {
   try {
     const token = getTokenFromCookie(req);
-    if (!token) return NextResponse.json({ error: 'No session' }, { status: 401 });
+    const invalid = () => NextResponse.json({ error: 'Invalid or expired verification code.' }, { status: 400 });
+    if (!token) return invalid();
 
     const { otp } = await req.json();
-    if (!otp) return NextResponse.json({ error: 'OTP required' }, { status: 400 });
+    if (typeof otp !== 'string' || !/^\d{6}$/.test(otp)) return invalid();
 
     const result = await verifyOtp(token, otp);
-    if (!result.success) return NextResponse.json({ error: result.error }, { status: 400 });
+    if (!result.success) return invalid();
 
     const cookie = setTokenCookie(token);
     return NextResponse.json({ success: true }, {

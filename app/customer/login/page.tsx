@@ -15,12 +15,13 @@ export default function CustomerLoginPage() {
   const [trackingNumber, setTrackingNumber] = useState('');
   const [step, setStep] = useState<'input' | 'otp'>('input');
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
-  const [loading, setLoading] = useState(false);
+  const [pending, setPending] = useState<'send' | 'verify' | null>(null);
+  const loading = pending !== null;
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
   const sendOtp = async () => {
-    setLoading(true);
+    setPending('send');
     setError('');
     setMessage('');
     try {
@@ -39,13 +40,14 @@ export default function CustomerLoginPage() {
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'Failed to send OTP'); return; }
       setStep('otp');
-      setMessage('OTP sent to your registered phone/email');
+      setOtp(['', '', '', '', '', '']);
+      setMessage(data.message);
     } catch { setError('Network error'); }
-    finally { setLoading(false); }
+    finally { setPending(null); }
   };
 
   const verifyOtp = async () => {
-    setLoading(true);
+    setPending('verify');
     setError('');
     try {
       const res = await fetch('/api/customer/auth/verify-otp', {
@@ -55,7 +57,7 @@ export default function CustomerLoginPage() {
       if (!res.ok) { setError(data.error || 'Invalid OTP'); return; }
       router.push('/customer/dashboard');
     } catch { setError('Verification failed'); }
-    finally { setLoading(false); }
+    finally { setPending(null); }
   };
 
   return (
@@ -104,7 +106,7 @@ export default function CustomerLoginPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              {message && <p className="flex items-center gap-1 text-xs text-green-400"><CheckCircle className="h-3 w-3" /> {message}</p>}
+              {message && <p role="status" className="flex items-center gap-1 text-xs text-green-400"><CheckCircle className="h-3 w-3" /> {message}</p>}
               <div>
                 <label className="mb-2 block text-xs font-medium text-gray-400">Enter 6-digit OTP</label>
                 <div className="flex justify-center gap-2">
@@ -144,10 +146,13 @@ export default function CustomerLoginPage() {
               {error && <p className="flex items-center gap-1 text-xs text-red-400"><AlertCircle className="h-3 w-3" /> {error}</p>}
               <button onClick={verifyOtp} disabled={loading || otp.join('').length < 6}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-purple-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-purple-700 disabled:opacity-50">
-                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {pending === 'verify' ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 Verify & Sign In
               </button>
-              <button onClick={() => { setStep('input'); setOtp(['', '', '', '', '', '']); setError(''); }}
+              <button disabled={loading} aria-live="polite" aria-busy={pending === 'send'} onClick={sendOtp} className="w-full text-sm font-medium text-purple-300 disabled:opacity-50">
+                {pending === 'send' ? 'Resending OTP…' : 'Resend OTP'}
+              </button>
+              <button disabled={loading} onClick={() => { setStep('input'); setOtp(['', '', '', '', '', '']); setError(''); }}
                 className="w-full text-center text-xs text-gray-500 hover:text-gray-300">Back</button>
             </div>
           )}

@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomInt } from 'crypto';
 
 const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 const OTP_DURATION_MS = 10 * 60 * 1000;
@@ -9,7 +9,7 @@ export function generateToken(): string {
 }
 
 export function generateOtp(): string {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(randomInt(100000, 1000000));
 }
 
 export async function findCustomerByEmail(email: string) {
@@ -40,8 +40,7 @@ export async function findCustomerByTracking(trackingNumber: string) {
   });
 }
 
-export async function sendOtp(customerId: string): Promise<{ sessionToken: string; otp: string }> {
-  const token = generateToken();
+export async function sendOtp(customerId: string, token = generateToken()): Promise<{ sessionToken: string; otp: string }> {
   const otp = generateOtp();
   const now = new Date();
 
@@ -60,36 +59,20 @@ export async function sendOtp(customerId: string): Promise<{ sessionToken: strin
 }
 
 export async function verifyOtp(sessionToken: string, otp: string): Promise<{ success: boolean; error?: string }> {
-  const session = await prisma.customerSession.findUnique({
-    where: { token: sessionToken },
-    include: { customer: true },
+  const pending = {
+    token: sessionToken, otpVerified: false, otpAttempts: { lt: 5 },
+    otpExpiresAt: { gt: new Date() },
+  };
+  // Keep the failed verification path identical for real and placeholder cookies.
+  await prisma.customerSession.updateMany({
+    where: { ...pending, otpCode: { not: otp } },
+    data: { otpAttempts: { increment: 1 } },
   });
-
-  if (!session) return { success: false, error: 'Session not found' };
-  if (session.otpVerified) return { success: false, error: 'OTP already verified' };
-  if (!session.otpCode || !session.otpExpiresAt) return { success: false, error: 'No OTP sent' };
-  if (new Date() > session.otpExpiresAt) return { success: false, error: 'OTP expired' };
-  if (session.otpAttempts >= 5) return { success: false, error: 'Too many attempts' };
-
-  if (session.otpCode !== otp) {
-    await prisma.customerSession.update({
-      where: { id: session.id },
-      data: { otpAttempts: { increment: 1 } },
-    });
-    return { success: false, error: 'Invalid OTP' };
-  }
-
-  await prisma.customerSession.update({
-    where: { id: session.id },
-    data: {
-      otpVerified: true,
-      otpCode: null,
-      otpExpiresAt: null,
-      lastUsedAt: new Date(),
-    },
+  const verified = await prisma.customerSession.updateMany({
+    where: { ...pending, otpCode: otp, customer: { isActive: true, deletedAt: null } },
+    data: { otpVerified: true, otpCode: null, otpExpiresAt: null, lastUsedAt: new Date() },
   });
-
-  return { success: true };
+  return { success: verified.count === 1 };
 }
 
 export async function getCustomerFromToken(token: string) {
