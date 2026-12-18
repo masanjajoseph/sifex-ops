@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { allowed } from "@/lib/access";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler, AppError, NotFoundError } from "@/lib/errors";
 import { workflowEngine } from "@/lib/workflow-engine";
@@ -76,6 +77,14 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiError(new AppError("entityType, entityId, and action are required", 400, "VALIDATION_ERROR"));
   }
 
+  const actor = { id: session.user.id, permissions: session.user.permissions ?? [], roles: session.user.roles ?? [] };
+  const views: Record<string, string[]> = {
+    MasterAWB: ['master-awb.view','export.view','import.view','warehouse.view'],
+    HouseAWB: ['house-awb.view','export.view','import.view','warehouse.view'],
+    BillingRecord: ['billing.view'], DeliveryTask: ['delivery.view'], DeliveryAssignment: ['delivery.view'],
+  };
+  if (!Object.hasOwn(views, entityType) || !allowed(actor, ...views[entityType]))
+    return apiError(new Error('Forbidden'), 403);
   let currentStatus: string | null = null;
   let record: any = null;
 
@@ -125,6 +134,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   if (!transition) {
     return apiError(new AppError(`No valid transition found for status ${currentStatus} and action ${action}`, 400, "INVALID_TRANSITION"));
   }
+
+  if (!allowed(actor, transition.requiredPermission)) return apiError(new Error('Forbidden'), 403);
 
   // Spring Boot bridge: move workflow execution to /api/v2 when enabled.
   if (isSpringApiEnabled()) {

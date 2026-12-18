@@ -110,6 +110,13 @@ const SYSTEM_PERMISSIONS: PermDef[] = [
   { code: "billing.approve", name: "Approve Invoices", module: PermissionModule.BILLING, description: "Can approve invoices" },
   { code: "billing.payment", name: "Record Payment", module: PermissionModule.BILLING, description: "Can record payments against invoices" },
   ...generateCrud("delivery", "Delivery"),
+  ...['queues','sla','documents','escalations'].flatMap(area =>
+    ['view','update'].map(verb => ({
+      code: area + '.' + verb, name: verb + ' ' + area, module: PermissionModule.SETTINGS,
+      description: 'Can ' + verb + ' ' + area,
+    }))),
+  { code: 'driver.view', name: 'View own delivery tasks', module: PermissionModule.DELIVERY, description: 'View assigned tasks only' },
+  { code: 'driver.update', name: 'Progress own delivery tasks', module: PermissionModule.DELIVERY, description: 'Update assigned tasks only' },
   { code: "delivery.assign", name: "Assign Delivery", module: PermissionModule.DELIVERY, description: "Can assign deliveries to riders" },
   ...generateCrud("customers", "Customers"),
   ...generateCrud("hr", "HR"),
@@ -165,6 +172,7 @@ interface RolePermMap {
 }
 
 const ROLE_PERMISSIONS: RolePermMap[] = [
+  { roleCode: "RIDER", permissionCodes: ["driver.view", "driver.update"] },
   {
     roleCode: "SUPER_ADMIN",
     permissionCodes: SYSTEM_PERMISSIONS.map((p) => p.code),

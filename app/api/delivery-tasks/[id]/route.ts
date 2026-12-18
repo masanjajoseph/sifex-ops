@@ -22,6 +22,9 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: { par
   if (!session?.user) return apiError(new Error("Unauthorized"), 401);
   const { id } = await params;
   const body = await req.json();
+  if (('assignedRiderId' in body || 'assignedById' in body || body.status === 'ASSIGNED') &&
+      !session.user.roles?.some(r => ['ADMIN','SUPER_ADMIN'].includes(r)) &&
+      !session.user.permissions?.includes('delivery.assign')) return apiError(new Error('Forbidden'), 403);
   if (isSpringApiEnabled()) { const spring = await springApiFetch(`/api/v2/delivery-tasks/${id}`, { method: "PATCH", body: JSON.stringify(body), user: springUser(session) }); return NextResponse.json(spring.data, { status: spring.status }); }
   const existing = await prisma.deliveryTask.findFirst({ where: { id, deletedAt: null } });
   if (!existing) return apiError(new NotFoundError("Delivery task"), 404);

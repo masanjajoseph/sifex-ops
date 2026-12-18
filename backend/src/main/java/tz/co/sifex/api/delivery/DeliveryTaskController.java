@@ -121,6 +121,8 @@ public class DeliveryTaskController {
     public ResponseEntity<?> patch(@PathVariable String id, @RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser user = user(authentication);
         if (user == null) return unauthorized();
+        if ((body.containsKey("assignedRiderId") || body.containsKey("assignedById") || "ASSIGNED".equals(body.get("status")))
+                && !user.hasPermission("delivery.assign")) return ResponseEntity.status(403).build();
         List<Map<String, Object>> existingRows = jdbc.queryForList("select id::text as id, status::text as status, assigned_rider_id::text as assigned_rider_id, assigned_at, started_at, arrived_at, delivered_at, completed_at, cancelled_at from delivery_tasks where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
         if (existingRows.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Delivery task not found"));
         Map<String, Object> existing = existingRows.get(0);

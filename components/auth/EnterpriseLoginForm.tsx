@@ -69,7 +69,9 @@ export function EnterpriseLoginForm() {
       } catch {
         await clearOfflineData();
       }
-      window.location.assign("/workspace");
+      window.location.assign(user.permissions?.includes("driver.view") &&
+        (new URLSearchParams(location.search).get("callbackUrl") === "/driver" || user.roles?.includes("RIDER"))
+        ? "/driver" : "/workspace");
     } catch (err) {
       console.error("[login] signIn failed", err);
       setServerError("Authentication failed. Please try again.");

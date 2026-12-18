@@ -38,6 +38,9 @@ export function WorkspaceDirectory({ permissions, roles }: { permissions: string
     accessible.some(m => m.id === action.module) &&
     (admin || !action.permission || permissions.includes(action.permission))
   );
+  if (permissions.includes('driver.view')) {
+    shortcuts.unshift({ module: 'driver', label: 'Driver Portal', icon: Truck, href: '/driver' });
+  }
   if (shortcuts.length < 3) {
     shortcuts.push({ module: 'profile', label: 'My profile', icon: UserRound, href: '/workspace/profile' });
   }

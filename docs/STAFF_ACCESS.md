@@ -9,3 +9,12 @@ Staff initially sign in through Next.js. After password verification, scan the Q
 For a lost device, disable the account and verify identity independently. Revoke existing sessions and tokens or wait for their maximum lifetime to expire before reactivating. Rotate the password and have an authorized database administrator remove only that account's staff_mfa record. Supervise re-enrollment. There is no self-service recovery code.
 
 Role changes take effect on the next online request. Offline snapshots cannot receive revocations until the device reconnects. Sign out before handing a device to another person. Recheck account and role changes on shared devices before enabling offline use.
+
+## Drivers and operations
+
+Apply migration `202612180002_driver` to the shared database. Link a staff account to an active rider in Delivery → Manage Riders and assign the RIDER role. The two actions are separate. Drivers use the staff login with MFA at `/driver`. Customer sign-in remains at `/customer/login`.
+
+- `driver.view` lists active tasks assigned to the signed-in rider. `driver.update` also allows the next step in the sequence ASSIGNED → STARTED → ARRIVED → DELIVERED. The last step requires a recipient name. The portal records each change in the audit log. It does not finalize billing or capture proof-of-delivery signatures.
+- Check existing role assignments during deployment. Permissions are additive. Remove broad delivery or administrator grants from driver-only accounts. The migration adds the two driver grants to RIDER without removing existing grants.
+- Grant `queues`, `documents`, `sla` and `escalations` access explicitly using the corresponding `.view` and `.update` codes. These apply across the respective module. The generic batch endpoint is restricted to administrators.
+- The hosted chat preview disallows service worker installation. Test installation on a supported HTTPS origin or localhost with NEXT_PUBLIC_ENABLE_PWA=true. Driver actions require connectivity.

@@ -4,6 +4,8 @@ import { useEffect } from "react";
 
 export function PwaRegistration() {
   useEffect(() => {
+    // The hosted preview gateway rejects service worker script requests.
+    if (/(?:^|--|\.)preview\.chatgpt\.site$/.test(location.hostname)) return;
     if (!("serviceWorker" in navigator)) return;
     if (process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_ENABLE_PWA !== "true") return;
 
@@ -14,7 +16,7 @@ export function PwaRegistration() {
       });
 
     register().catch((error) => {
-      console.error("[PWA] Service worker registration failed", error);
+      console.warn("[PWA] Service worker registration failed", error);
     });
 
     // Keep the installed app current after a deployment without forcing a

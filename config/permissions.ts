@@ -127,6 +127,13 @@ export const SYSTEM_PERMISSIONS: PermissionDefinition[] = [
     description: "Can record payments against invoices",
   },
   
+  ...['queues','sla','documents','escalations'].flatMap(area =>
+    ['view','update'].map(verb => ({
+      code: area + '.' + verb, name: verb + ' ' + area, module: PermissionModule.SETTINGS,
+      description: 'Can ' + verb + ' ' + area,
+    }))),
+  { code: 'driver.view', name: 'View own delivery tasks', module: PermissionModule.DELIVERY, description: 'View assigned tasks only' },
+  { code: 'driver.update', name: 'Progress own delivery tasks', module: PermissionModule.DELIVERY, description: 'Update assigned tasks only' },
   // Delivery
   ...generateCrudPermissions(PermissionModule.DELIVERY, "Delivery"),
   {

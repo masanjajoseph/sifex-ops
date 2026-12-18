@@ -1,5 +1,7 @@
 'use client';
 
+import { useSession } from 'next-auth/react';
+import { allowed } from '@/lib/access';
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -204,6 +206,10 @@ function QuickActionBar({
 }
 
 export default function ExportPage() {
+  const { data: staff } = useSession();
+  const can = (grant: string) => !!staff?.user && allowed({
+    id: staff.user.id, roles: staff.user.roles ?? [], permissions: staff.user.permissions ?? [],
+  }, grant);
   const router = useRouter();
   const [exports, setExports] = useState<MasterAWB[]>([]);
   const [stats, setStats] = useState<DashboardStats>({
@@ -405,12 +411,12 @@ export default function ExportPage() {
             <Button variant="outline" size="sm" onClick={() => refresh(false)}>
               <RefreshCw className="mr-1 h-4 w-4" /> Refresh
             </Button>
-            <Button variant="outline" size="sm" onClick={() => router.push('/workspace/export/new?mode=hawb')}>
+            {can('house-awb.create') && <Button variant="outline" size="sm" onClick={() => router.push('/workspace/export/new?mode=hawb')}>
               <Plus className="mr-1 h-4 w-4" /> New HAWB
-            </Button>
-            <Button size="sm" onClick={() => router.push('/workspace/export/new')}>
+            </Button>}
+            {can('export.create') && <Button size="sm" onClick={() => router.push('/workspace/export/new')}>
               <Plus className="mr-1 h-4 w-4" /> New MAWB
-            </Button>
+            </Button>}
           </div>
         }
       />

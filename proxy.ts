@@ -47,4 +47,4 @@ export async function proxy(req: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ['/', '/workspace/:path*', '/login', '/api/:path*'] };
+export const config = { matcher: ['/', '/driver/:path*', '/workspace/:path*', '/login', '/api/:path*'] };

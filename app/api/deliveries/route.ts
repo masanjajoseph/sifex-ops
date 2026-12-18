@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
-import { hasPermission } from "@/lib/permissions";
+import { allowed } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
 import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
@@ -69,7 +69,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiError(new Error("Unauthorized"), 401);
   }
 
-  if (!hasPermission(session, "delivery:assignment:create")) {
+  if (!allowed({ id: session.user.id, roles: session.user.roles ?? [],
+    permissions: session.user.permissions ?? [] }, "delivery.assign")) {
     return apiError(new Error("Forbidden"), 403);
   }
 

@@ -21,7 +21,7 @@ final class ModuleAccess {
         }
         if ("billing".equals(resource) && !id.isEmpty() && method.equals("POST")) return user.hasPermission("billing.payment");
         if ("tcra".equals(resource) && !read) return user.hasPermission("tcra.retry");
-        if ("riders".equals(resource) && !read) return user.hasPermission("delivery.assign");
+        if (("riders".equals(resource) && !read) || ("deliveries".equals(resource) && "POST".equals(method))) return user.hasPermission("delivery.assign");
         if (read && Set.of("airlines","awb-types","stations","currencies","exchange-rates","freight-rates").contains(resource)) return true;
         if (read && Set.of("master-awbs","house-awbs").contains(resource) && scope != null &&
                 Set.of("warehouse","export","import").contains(scope)) return user.hasPermission(scope + ".view");

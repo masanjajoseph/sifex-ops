@@ -8,6 +8,7 @@ export function allowed(actor: Actor, ...codes: string[]) {
 
 export function canOpen(actor: Actor, path: string, params: URLSearchParams) {
   const [, , name, sub] = path.split('/');
+  if (path === '/driver' || path.startsWith('/driver/')) return allowed(actor, 'driver.view');
   if (!name || name === 'profile') return true;
   if (name === 'overview') return allowed(actor, 'reports.view');
   const mod = getModuleById(name);
@@ -35,6 +36,7 @@ export function canCall(actor: Actor, path: string, method: string, params: URLS
   const [, , resource, id, operation] = path.split('/');
   const read = method === 'GET' || method === 'HEAD';
   if (allowed(actor)) return true;
+  if (resource === 'driver') return allowed(actor, 'driver.view') && (read || (method === 'PATCH' && allowed(actor, 'driver.update')));
   if (resource === 'users' && (id === 'complete-first-login' ||
       (id === actor.id && (read || method === 'PATCH') && !operation))) return true;
   if (resource === 'dashboard') return allowed(actor, (id || 'reports') + '.view');
@@ -48,7 +50,7 @@ export function canCall(actor: Actor, path: string, method: string, params: URLS
   if (resource === 'users' && method === 'POST') return allowed(actor, 'users.invite', 'users.create');
   if (resource === 'permissions') return allowed(actor, 'roles.view');
   if (resource === 'riders' && !read) return allowed(actor, 'delivery.assign');
-  if (resource === 'assignments' && !read) return allowed(actor, 'delivery.assign');
+  if ((resource === 'assignments' && !read) || (resource === 'deliveries' && method === 'POST')) return allowed(actor, 'delivery.assign');
   if (read && ['airlines','awb-types','stations','currencies','exchange-rates','freight-rates'].includes(resource)) return true;
   if (read && ['master-awbs','house-awbs'].includes(resource)) {
     const scope = params.get('scope');
@@ -65,7 +67,11 @@ export function canCall(actor: Actor, path: string, method: string, params: URLS
   // These endpoints use the signed-in user's identity or enforce per-record
   // workflow permissions in the handler.
   if (['user','me','notifications','ably','workflow','search','inbox',
-       'queues','quick-actions','upload','documents','sla','escalations','batch'].includes(resource)) return true;
+       'quick-actions'].includes(resource)) return true;
+  if (['queues','documents','sla','escalations'].includes(resource))
+    return allowed(actor, resource + (read ? '.view' : '.update'));
+  if (resource === 'upload') return allowed(actor, 'documents.update','settings.update','customers.update');
+  if (resource === 'batch') return false;
   const area = areas[resource] ?? resource;
   const verb = read ? 'view' : method === 'DELETE' ? 'delete' : method === 'POST' && !id ? 'create' : 'update';
   return modules.has(area) && allowed(actor, area + '.' + verb);

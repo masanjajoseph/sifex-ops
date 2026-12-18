@@ -1,5 +1,7 @@
 'use client';
 
+import { useSession } from 'next-auth/react';
+import { allowed } from '@/lib/access';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -61,6 +63,10 @@ const priorityColor = (p: string) => {
 };
 
 export default function DeliveryPage() {
+  const { data: staff } = useSession();
+  const can = (grant: string) => !!staff?.user && allowed({
+    id: staff.user.id, roles: staff.user.roles ?? [], permissions: staff.user.permissions ?? [],
+  }, grant);
   const router = useRouter();
   const [tasks, setTasks] = useState<any[]>([]);
   const [stats, setStats] = useState<DashboardStats>({
@@ -219,9 +225,9 @@ export default function DeliveryPage() {
         breadcrumbs={[{ label: 'Workspace', href: '/workspace' }, { label: 'Delivery' }]}
         action={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={openManageRiders}>
+            {can('delivery.assign') && <Button variant="outline" size="sm" onClick={openManageRiders}>
               <User className="mr-1 h-4 w-4" /> Manage Riders
-            </Button>
+            </Button>}
             <Button variant="outline" size="sm" onClick={fetchData}>
               <RefreshCw className="mr-1 h-4 w-4" /> Refresh
             </Button>
@@ -268,15 +274,15 @@ export default function DeliveryPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 ml-3">
-                  <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => openAssignRider(d.id)}>
+                  {can('delivery.assign') && <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => openAssignRider(d.id)}>
                     <User className="mr-1 h-3 w-3" /> Assign Rider
-                  </Button>
-                  <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('ASSIGN_RIDER', d.id)}>
+                  </Button>}
+                  {can('delivery.assign') && <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('ASSIGN_RIDER', d.id)}>
                     <User className="mr-1 h-3 w-3" /> Auto-Assign
-                  </Button>
-                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => handleAction('CANCEL_TASK', d.id)}>
+                  </Button>}
+                  {can('delivery.update') && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => handleAction('CANCEL_TASK', d.id)}>
                     <XCircle className="mr-1 h-3 w-3" /> Cancel
-                  </Button>
+                  </Button>}
                   <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => window.open(`/workspace/delivery/${d.id}/print`, '_blank')}>
                     <Printer className="mr-1 h-3 w-3" /> Print
                   </Button>
@@ -305,19 +311,19 @@ export default function DeliveryPage() {
                   <StatusBadge status={statusVariant(d.status)} label={statusLabel(d.status)} />
                   {d.status === 'ASSIGNED' && (
                     <>
-                      <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('START_DELIVERY', d.id)}>
+                      {can('delivery.update') && <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('START_DELIVERY', d.id)}>
                         <Play className="mr-1 h-3 w-3" /> Start
-                      </Button>
-                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openAssignRider(d.id)}>
+                      </Button>}
+                      {can('delivery.assign') && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openAssignRider(d.id)}>
                         <Repeat className="mr-1 h-3 w-3" /> Change Rider
-                      </Button>
+                      </Button>}
                     </>
                   )}
                   {d.status === 'STARTED' && (
                     <>
-                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => handleAction('ARRIVE_AT_DESTINATION', d.id)}>
+                      {can('delivery.update') && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => handleAction('ARRIVE_AT_DESTINATION', d.id)}>
                         <MapPin className="mr-1 h-3 w-3" /> Arrive
-                      </Button>
+                      </Button>}
                       <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => window.open(`/workspace/tracking?delivery=${d.id}`, '_blank')}><Map className="mr-1 h-3 w-3" /> Track</Button>
                       <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => {
                         const phone = d.assignedRider?.user?.phone || d.assignedRider?.phone;
@@ -327,9 +333,9 @@ export default function DeliveryPage() {
                   )}
                   {d.status === 'ARRIVED' && (
                     <>
-                      <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('CONFIRM_DELIVERY', d.id)}>
+                      {can('delivery.update') && <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('CONFIRM_DELIVERY', d.id)}>
                         <CheckCircle className="mr-1 h-3 w-3" /> Confirm Delivery
-                      </Button>
+                      </Button>}
                       <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => {
                         const phone = d.assignedRider?.user?.phone || d.assignedRider?.phone || d.customerPhone;
                         if (phone) window.open(`tel:${phone}`);

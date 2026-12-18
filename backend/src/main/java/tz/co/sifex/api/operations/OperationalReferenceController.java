@@ -103,7 +103,7 @@ public class OperationalReferenceController {
     public ResponseEntity<?> createRider(@RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser actor = principal(authentication);
         if (actor == null) return unauthorized();
-        if (!actor.hasPermission("delivery.create") && !actor.hasPermission("delivery:rider:create")) return forbidden();
+        if (!actor.hasPermission("delivery.assign")) return forbidden();
         String userId = str(body.get("userId"));
         if (userId == null) return bad("userId is required");
         String id = UUID.randomUUID().toString();

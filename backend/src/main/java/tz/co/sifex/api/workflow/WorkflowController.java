@@ -30,6 +30,14 @@ public class WorkflowController {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "entityType, entityId, and action are required"));
         }
 
+        boolean visible = switch (entityType) {
+            case "MasterAWB", "HouseAWB" -> user.hasPermission("MasterAWB".equals(entityType) ? "master-awb.view" : "house-awb.view")
+                    || user.hasPermission("export.view") || user.hasPermission("import.view") || user.hasPermission("warehouse.view");
+            case "DeliveryTask", "DeliveryAssignment" -> user.hasPermission("delivery.view");
+            case "BillingRecord" -> user.hasPermission("billing.view");
+            default -> false;
+        };
+        if (!visible) return ResponseEntity.status(403).body(Map.of("error", "Forbidden"));
         try {
             if ("GET_ACTIONS".equals(action)) {
                 return ResponseEntity.ok(ApiResponse.ok(workflowService.getActions(entityType, entityId, user)));

@@ -91,6 +91,17 @@ export const SYSTEM_MODULES: ModuleDefinition[] = [
     },
   },
   {
+    id: "driver",
+    name: "Driver Portal",
+    description: "Manage your assigned deliveries",
+    icon: "Truck",
+    path: "/driver",
+    color: "bg-teal-600",
+    category: ModuleCategory.LOGISTICS,
+    requiredPermissions: ["driver.view"],
+    mobileVisible: true,
+  },
+  {
     id: "delivery",
     name: "Delivery",
     description: "Delivery management and rider tracking",

@@ -50,7 +50,7 @@ public class DeliveryRecordsController {
     @PostMapping("/api/v2/deliveries") @Transactional
     public ResponseEntity<?> createDelivery(@RequestBody Map<String,Object> body, Authentication authentication) {
         AuthenticatedUser actor=user(authentication); if(actor==null)return unauthorized();
-        if(!actor.hasPermission("delivery.assignment.create")) return forbidden();
+        if(!actor.hasPermission("delivery.assign")) return forbidden();
         String riderId=s(body.get("riderId")); if(riderId==null)return bad("riderId is required");
         String id=UUID.randomUUID().toString();
         jdbc.update("insert into delivery_assignments (id,house_awb_id,master_awb_id,rider_id,status,pickup_address,delivery_address,recipient_name,recipient_phone,notes,assigned_at,created_at,updated_at) values (:id::uuid,:hawb::uuid,:mawb::uuid,:rider::uuid,'ASSIGNED',:pickup,:delivery,:recipient,:phone,:notes,now(),now(),now())",
