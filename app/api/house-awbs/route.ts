@@ -86,6 +86,9 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   const body = await req.json();
+  if (!Object.values(ShipmentType).includes(body?.shipmentType)) {
+    return apiError(new Error("Select an active AWB Type."), 400);
+  }
 
   if (isSpringApiEnabled()) {
     const spring = await springApiFetch(`/api/v2/house-awbs`, {
@@ -95,17 +98,21 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     });
     return NextResponse.json(spring.data, { status: spring.status });
   }
+  if (!await prisma.aWBType.findFirst({ where: { code: body.shipmentType, isActive: true, deletedAt: null } })) {
+    return apiError(new Error("Select an active AWB Type."), 400);
+  }
   const prefixes = await getDocumentPrefixes();
   const houseAWBNumber = body.houseAWBNumber || await nextHawbNumber(prefixes.hawbPrefix);
-  const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-HAWB-${houseAWBNumber.split("-").at(-1)}`;
+  const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-HAWB-${houseAWBNumber.replace(/^.*-([0-9]{8}-[0-9]+)$/, "$1")}`;
 
   const houseAWB = await prisma.houseAWB.create({
     data: {
       createdById: session.user.id,
       masterAWBId: body.masterAWBId || null,
       houseAWBNumber,
+      orderNumber: body.orderNumber || null,
       trackingNumber,
-      shipmentType: body.shipmentType || ShipmentType.CAN_GUANGZHOU,
+      shipmentType: body.shipmentType,
       paymentMode: body.paymentMode || PaymentMode.PP,
       currency: body.currency || "USD",
       customsValue: body.customsValue || 0,

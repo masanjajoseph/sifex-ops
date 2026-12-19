@@ -51,7 +51,7 @@ public class CustomerController {
         jdbc.update("""
                 insert into customers (id, type, name, code, email, phone, address, city, country, tax_id, contact_person, contact_phone, contact_email, registration_no,
                   credit_limit, credit_balance, payment_terms, is_active, created_at, updated_at)
-                values (:id::uuid, cast(:type as "CustomerType"), :name, :code, :email, :phone, :address, :city, :country, :taxId, :contactPerson, :contactPhone, :contactEmail, :registrationNo,
+                values (:id::uuid, :type, :name, :code, :email, :phone, :address, :city, :country, :taxId, :contactPerson, :contactPhone, :contactEmail, :registrationNo,
                   :creditLimit, :creditBalance, :paymentTerms, true, now(), now())
                 """, new MapSqlParameterSource()
                 .addValue("id", id).addValue("type", s(body.get("type"), "COMPANY")).addValue("name", s(body.get("name"), null))

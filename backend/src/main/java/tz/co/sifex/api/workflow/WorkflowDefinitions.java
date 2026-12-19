@@ -9,6 +9,7 @@ public final class WorkflowDefinitions {
 
     public static final List<WorkflowTransitionDef> TRANSITIONS = List.of(
             // Export simplified: ACCEPTED → LOADED → MANIFESTED → DEPARTED → IN_TRANSIT
+            WorkflowTransitionDef.of("DRAFT", "ACCEPTED", "ACCEPT_HAWB", "house-awb.create", "export.hawb_accepted"),
             WorkflowTransitionDef.of("DRAFT", "ACCEPTED", "ACCEPT_MAWB", "master-awb.update", "export.mawb_accepted"),
             WorkflowTransitionDef.of("VALIDATED", "LOADED", "ASSIGN_HAWB", "master-awb.update", "export.loaded", "LOADED", null),
             WorkflowTransitionDef.of("HAWB_GENERATED", "LOADED", "ASSIGN_HAWB", "master-awb.update", "export.loaded", "LOADED", null),

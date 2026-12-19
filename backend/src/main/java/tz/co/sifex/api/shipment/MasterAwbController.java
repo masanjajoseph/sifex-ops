@@ -83,6 +83,9 @@ public class MasterAwbController {
                        jsonb_build_object('id', cs.id::text, 'code', cs.code, 'name', cs.name) as "currentStation",
                        coalesce((select jsonb_agg(jsonb_build_object('id', h.id::text, 'houseAWBNumber', h.house_awb_number, 'trackingNumber', h.tracking_number,
                            'workflowStatus', h.workflow_status, 'workflowStage', h.workflow_stage::text, 'cargoStatus', h.cargo_status::text,
+                           'shipmentType', h.shipment_type::text,
+                           'parcels', coalesce((select jsonb_agg(jsonb_build_object('id', p.id::text, 'barcode', p.barcode))
+                               from parcels p where p.house_awb_id=h.id), '[]'::jsonb),
                            'billingStatus', h.billing_status::text, 'warehouseStatus', h.warehouse_status::text,
                            'pieces', h.pieces, 'weight', h.weight, 'chargeableWeight', h.chargeable_weight, 'description', h.description,
                            'shipperId', h.shipper_id::text, 'receiverId', h.receiver_id::text))
@@ -121,7 +124,8 @@ public class MasterAwbController {
         if (awbNumber == null) awbNumber = nextMawbNumber(String.valueOf(prefixes.get("mawbPrefix")), stationCode);
         String trackingNumber = asString(body.get("trackingNumber"));
         if (trackingNumber == null) {
-            String suffix = awbNumber.contains("-") ? awbNumber.substring(awbNumber.lastIndexOf('-') + 1) : String.valueOf(System.currentTimeMillis());
+            // Keep the date because the sequence starts over each day.
+            String suffix = awbNumber.replaceFirst("^.*-([0-9]{8}-[0-9]+)$", "$1");
             trackingNumber = prefixes.get("trackingPrefix") + "-MAWB-" + stationCode + "-" + suffix;
         }
         String id = UUID.randomUUID().toString();
@@ -144,7 +148,7 @@ public class MasterAwbController {
                 .addValue("pieces", asInt(body.get("awbPieces"))).addValue("weight", asDouble(body.get("awbWeight"))).addValue("chargeable", asDouble(body.get("chargeableWeight"))).addValue("volWeight", asDouble(body.get("volumeWeight")))
                 .addValue("length", asDouble(body.get("length"))).addValue("width", asDouble(body.get("width"))).addValue("height", asDouble(body.get("height"))).addValue("volume", asDouble(body.get("volume")))
                 .addValue("currency", asStringOrDefault(body.get("currency"), "USD")).addValue("customsValue", asDouble(body.get("customsValue")))
-                .addValue("paymentMode", asStringOrDefault(body.get("paymentMode"), "PP")).addValue("shipmentType", asStringOrDefault(body.get("shipmentType"), "CAN_GUANGZHOU"))
+                .addValue("paymentMode", asStringOrDefault(body.get("paymentMode"), "PP")).addValue("shipmentType", "HKG".equals(stationCode) ? "HKG_HONGKONG" : asStringOrDefault(body.get("shipmentType"), "CAN_GUANGZHOU"))
                 .addValue("origin", originStationId).addValue("dest", destinationStationId)
                 .addValue("airline", asStringOrEmpty(body.get("airlineId"))).addValue("flight", asStringOrEmpty(body.get("flightNumber")))
                 .addValue("dep", asStringOrDefault(body.get("departureTime"), java.time.Instant.now().toString()))

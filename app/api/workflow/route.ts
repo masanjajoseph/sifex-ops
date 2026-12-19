@@ -154,6 +154,13 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return NextResponse.json(spring.data, { status: spring.status });
   }
 
+  if (action === "ACCEPT_HAWB" && (entityType !== "HouseAWB" || record.masterAWBId ||
+      record.createdById !== session.user.id || !await prisma.parcel.findFirst({
+        where: { houseAWBId: entityId, actualWeight: { gt: 0 }, quantity: { gt: 0 } },
+      }))) {
+    return apiError(new AppError("A standalone House AWB with a parcel is required.", 400, "VALIDATION_ERROR"));
+  }
+
   // --- Special handling for ASSIGN_HAWB (load accepted HAWBs into a MAWB) ---
   if (action === "ASSIGN_HAWB" && entityType === "MasterAWB") {
     const hawbIds = Array.isArray(metadata?.hawbIds) ? (metadata.hawbIds as string[]) : [];

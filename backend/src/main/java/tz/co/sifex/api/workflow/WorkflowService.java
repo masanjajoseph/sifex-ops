@@ -48,6 +48,14 @@ public class WorkflowService {
             if (resolvedFlight != null) actionMetadata.put("flightId", resolvedFlight);
         }
 
+        if ("ACCEPT_HAWB".equals(action) && (!"HouseAWB".equals(entityType) ||
+                !Boolean.TRUE.equals(jdbc.queryForObject("""
+                    select exists(select 1 from parcels p join house_awbs h on h.id=p.house_awb_id
+                      where h.id=:id::uuid and h.master_awb_id is null and h.created_by_id=:actor::uuid
+                      and p.actual_weight>0 and p.quantity>0)
+                    """, new MapSqlParameterSource("id", entityId).addValue("actor", user.userId()), Boolean.class)))) {
+            throw new IllegalArgumentException("A standalone House AWB with a parcel is required.");
+        }
         handleSpecialPrechecks(entityType, entityId, action, state, actionMetadata);
 
         String newStatus = transition.to();
@@ -152,13 +160,22 @@ public class WorkflowService {
     private void assignHawbsToMaster(String entityId, Map<String, Object> metadata) {
         List<String> hawbIds = extractStringList(metadata, "hawbIds");
         if (hawbIds.isEmpty()) return;
-        jdbc.update("""
+        int loaded = jdbc.update("""
                 update house_awbs
                 set master_awb_id = :mawbId::uuid, workflow_status = 'LOADED', workflow_stage = cast('EXPORT' as "WorkflowStage"), updated_at = now()
-                where id in (:ids) and deleted_at is null
+                where id in (:ids) and deleted_at is null and master_awb_id is null
+                  and workflow_status='ACCEPTED' and workflow_stage='EXPORT'
+                  and shipment_type=(select shipment_type from master_awbs where id=:mawbId::uuid)
                 """, new MapSqlParameterSource()
                 .addValue("mawbId", entityId)
                 .addValue("ids", hawbIds.stream().map(UUID::fromString).toList()));
+        if (loaded != hawbIds.size()) throw new IllegalArgumentException("Choose unassigned accepted HAWBs of the same AWB Type.");
+        jdbc.update("""
+                update master_awbs set awb_pieces=t.pieces, awb_weight=t.weight, volume=t.volume, chargeable_weight=t.chargeable
+                from (select sum(pieces) pieces, sum(weight) weight, sum(volume) volume, sum(chargeable_weight) chargeable from house_awbs
+                      where master_awb_id=:id::uuid and deleted_at is null) t
+                where id=:id::uuid
+                """, new MapSqlParameterSource("id", entityId));
     }
 
     private void applyFlightToMaster(String entityId, Map<String, Object> metadata) {

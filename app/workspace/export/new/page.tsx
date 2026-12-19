@@ -47,6 +47,9 @@ const createHawb = (): HAWBEntry => ({
 
 const DRAFT_KEY = 'sifex_new_export_draft';
 
+const totalCubicCm = (parcels: ParcelItem[]) =>
+  parcels.reduce((sum, p) => sum + p.length * p.width * p.height * p.quantity, 0);
+const totalVolumetricWeight = (parcels: ParcelItem[]) => Math.round(totalCubicCm(parcels) / 6000);
 const calcVw = (l: number, w: number, h: number) => Math.round((l * w * h) / 6000);
 
 const emptySr = (): SenderReceiver => ({ name: '', company: '', phone: '', address: '', city: '', country: '' });
@@ -157,7 +160,7 @@ export default function NewExportPage() {
   };
 
   const handleAwbTypeChange = (hawbId: string, awbType: string) => {
-    setHawbs(prev => prev.map(h => h.id === hawbId ? { ...h, awbType } : h));
+    setHawbs(prev => prev.map(h => h.id === hawbId ? { ...h, awbType, freightRate: 0, freightAmount: 0 } : h));
     if (!awbType) return;
     fetch(`/api/freight-rates?shipmentType=${encodeURIComponent(awbType)}&isActive=true`)
       .then(res => {
@@ -169,7 +172,7 @@ export default function NewExportPage() {
         if (rates.length > 0) {
           const fr = rates[0];
           const rate = parseFloat(fr.ratePerKg) || 0;
-          setHawbs(prev => prev.map(h => h.id === hawbId ? {
+          setHawbs(prev => prev.map(h => h.id === hawbId && h.awbType === awbType ? {
             ...h,
             freightRate: rate,
             freightAmount: rate * h.chargeableWeight,
@@ -185,12 +188,8 @@ export default function NewExportPage() {
       if (h.id !== hawbId) return h;
       const parcels = [...h.parcels];
       parcels[idx] = { ...parcels[idx], [field]: value };
-      const l = field === 'length' ? Number(value) : parcels[idx].length;
-      const w = field === 'width' ? Number(value) : parcels[idx].width;
-      const ht = field === 'height' ? Number(value) : parcels[idx].height;
-      parcels[idx] = { ...parcels[idx] };
       const totalW = parcels.reduce((s, p) => s + Number(p.weight), 0);
-      const totalVw = parcels.reduce((s, p) => s + calcVw(p.length, p.width, p.height), 0);
+      const totalVw = totalVolumetricWeight(parcels);
       const cw = Math.max(totalW, totalVw);
       return { ...h, parcels, chargeableWeight: cw, freightAmount: cw * h.freightRate };
     }));
@@ -204,7 +203,7 @@ export default function NewExportPage() {
       if (h.id !== hawbId || h.parcels.length <= 1) return h;
       const parcels = h.parcels.filter((_, i) => i !== idx);
       const totalW = parcels.reduce((s, p) => s + Number(p.weight), 0);
-      const totalVw = parcels.reduce((s, p) => s + calcVw(p.length, p.width, p.height), 0);
+      const totalVw = totalVolumetricWeight(parcels);
       return { ...h, parcels, chargeableWeight: Math.max(totalW, totalVw), freightAmount: h.freightRate * Math.max(totalW, totalVw) };
     }));
   };
@@ -216,7 +215,7 @@ export default function NewExportPage() {
 
   const canProceed = () => {
     if (mode === 'mawb') return Boolean(originStation && destinationStation && flightNumber && departureDate);
-    return hawbs.some(h => h.sender.name && h.receiver.name && h.description && h.parcels.some(p => p.description && p.weight > 0));
+    return hawbs.length === 1 && hawbs.every(h => awbTypes.some(t => t.code === h.awbType) && h.sender.name && h.receiver.name && h.description && h.parcels.some(p => p.description && p.weight > 0));
   };
 
   const renderField = (label: string, value: string | number, onChange: (v: string) => void, opts?: { type?: string; placeholder?: string; required?: boolean; className?: string }) => (
@@ -252,7 +251,7 @@ export default function NewExportPage() {
           senderAddress: '',
           receiverName: 'Consolidated Cargo',
           receiverAddress: '',
-          shipmentType: 'CAN_GUANGZHOU',
+          shipmentType: stations.find(s => s.id === originStation)?.code === 'HKG' ? 'HKG_HONGKONG' : 'CAN_GUANGZHOU',
           paymentMode: 'PP',
           currency: 'USD',
         }),
@@ -278,6 +277,11 @@ export default function NewExportPage() {
     setSubmitting(true); setError('');
     const hawb = hawbs[0];
 
+    if (!awbTypes.some(t => t.code === hawb.awbType)) {
+      setError('Select an active AWB Type.');
+      setSubmitting(false);
+      return;
+    }
     if (!hawb.sender.name || !hawb.receiver.name) {
       setError('Shipper and consignee names are required.');
       setSubmitting(false);
@@ -305,13 +309,14 @@ export default function NewExportPage() {
       const shipperId = shipperData.data?.id || shipperData.id;
       const receiverId = receiverData.data?.id || receiverData.id;
 
-      const totalVolume = hawb.parcels.reduce((s, p) => s + (p.length * p.width * p.height) * p.quantity, 0);
-      const volumeWeight = Math.round(totalVolume / 6000);
+      const totalVolume = totalCubicCm(hawb.parcels);
+      const volumeWeight = totalVolumetricWeight(hawb.parcels);
 
       const hawbRes = await fetch('/api/house-awbs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          shipperId, receiverId,
+          shipperId, receiverId, paymentMode: hawb.paymentMode, orderNumber: hawb.orderNumber,
+          originCountry: hawb.sender.country, destinationCountry: hawb.receiver.country,
           description: hawb.description,
           pieces: hawb.parcels.reduce((s, p) => s + p.quantity, 0),
           weight: hawb.parcels.reduce((s, p) => s + p.weight, 0),
@@ -323,7 +328,7 @@ export default function NewExportPage() {
           insurance: Number(hawb.insurance) || 0,
           currency: hawb.currency,
           customsValue: Number(hawb.customsValue) || 0,
-          shipmentType: hawb.awbType || undefined,
+          shipmentType: hawb.awbType,
         }),
       });
       if (!hawbRes.ok) {
@@ -342,6 +347,7 @@ export default function NewExportPage() {
             parcelTrackingNumber: `PK-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             barcode: `BAR-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             description: parcel.description, quantity: parcel.quantity,
+            volume: totalCubicCm([parcel]), volumetricWeight: totalVolumetricWeight([parcel]),
             actualWeight: parcel.weight, length: parcel.length, width: parcel.width, height: parcel.height,
             packageType: 'CTN',
           }),
@@ -349,6 +355,11 @@ export default function NewExportPage() {
         if (!parRes.ok) throw new Error('Failed to create parcel');
       }
 
+      const accepted = await fetch('/api/workflow', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entityType: 'HouseAWB', entityId: houseAWBId, action: 'ACCEPT_HAWB' }),
+      });
+      if (!accepted.ok) throw new Error('House AWB saved as draft. Acceptance failed. Check House AWBs before retrying.');
       clearDraft();
       setSuccess(true);
       setCreatedId(houseAWBId);
@@ -583,14 +594,14 @@ export default function NewExportPage() {
                       {renderField('Terms', hawb.terms, v => updateHawb(hawb.id, 'terms', v), { placeholder: 'e.g. FOB, CIF' })}
                       {renderField('Insurance', hawb.insurance, v => updateHawb(hawb.id, 'insurance', v), { placeholder: '0.00' })}
                       <div className="space-y-1">
-                        <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">AWB Type</Label>
+                        <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">AWB Type <span className="text-red-500">*</span></Label>
                         <select
-                          value={hawb.awbType}
+                          aria-label="AWB Type" required value={hawb.awbType}
                           onChange={e => handleAwbTypeChange(hawb.id, e.target.value)}
                           className="flex h-8 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white"
                         >
                           <option value="">Select type</option>
-                          {awbTypes.map(t => <option key={t.code} value={t.code}>{t.label}</option>)}
+                          {awbTypes.map(t => <option key={t.code} value={t.code}>{t.label}{t.code === 'HKG_HONGKONG' ? ' · Explosives' : ''}</option>)}
                         </select>
                       </div>
                       <div className="space-y-1">
@@ -678,13 +689,13 @@ export default function NewExportPage() {
                       <div className="space-y-1">
                         <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Total Volume</Label>
                         <div className="flex h-8 items-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium dark:border-gray-700 dark:bg-gray-900 dark:text-white">
-                          {hawb.parcels.reduce((s, p) => s + (p.length * p.width * p.height) * p.quantity, 0).toLocaleString()} cm³
+                          {totalCubicCm(hawb.parcels).toLocaleString()} cm³
                         </div>
                       </div>
                       <div className="space-y-1">
                         <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Volumetric Weight</Label>
                         <div className="flex h-8 items-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium dark:border-gray-700 dark:bg-gray-900 dark:text-white">
-                          {hawb.parcels.reduce((s, p) => s + calcVw(p.length, p.width, p.height), 0)} kg
+                          {totalVolumetricWeight(hawb.parcels)} kg
                         </div>
                       </div>
                       <div className="space-y-1">

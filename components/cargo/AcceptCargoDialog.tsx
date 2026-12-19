@@ -253,14 +253,14 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
   };
 
   const updateHawbAwbType = (hawbId: string, awbType: string) => {
-    setHawbs((prev) => prev.map((h) => h.id === hawbId ? { ...h, awbType } : h));
+    setHawbs((prev) => prev.map((h) => h.id === hawbId ? { ...h, awbType, freightRate: 0, freightAmount: 0 } : h));
     fetchRateForHawb(hawbId, awbType);
   };
 
-  const updateFreightRate = (hawbId: string, rate: number) => {
+  const updateFreightRate = (hawbId: string, rate: number, type?: string) => {
     setHawbs((prev) =>
       prev.map((h) =>
-        h.id === hawbId
+        h.id === hawbId && (!type || h.awbType === type)
           ? { ...h, freightRate: rate, freightAmount: rate * h.chargeableWeight }
           : h
       )
@@ -276,14 +276,11 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
         const rates = json.data || json;
         if (rates.length > 0) {
           const rate = parseFloat(rates[0].ratePerKg) || 0;
-          const hawb = hawbs.find(h => h.id === hawbId);
-          if (hawb) {
-            updateFreightRate(hawbId, rate);
-          }
+          updateFreightRate(hawbId, rate, awbType);
         }
       }
     } catch {}
-  }, [hawbs]);
+  }, []);
 
   const addHawb = () => {
     const h = createHAWB();
@@ -299,10 +296,13 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
     }
   };
 
+  const validTypes = hawbs.length > 0 && hawbs.every(h =>
+    awbTypes.some(t => t.code === h.awbType) && h.awbType === hawbs[0].awbType);
   const canProceed = () => {
     if (step === 0) return mawb.originStation && mawb.destinationStation && mawb.flightNumber;
+    if (!validTypes) return false;
     if (step === 1) {
-      return hawbs.some((h) =>
+      return hawbs.every((h) =>
         h.sender.name && h.receiver.name && h.description &&
         h.parcels.some((p) => p.description && p.weight > 0)
       );
@@ -333,6 +333,7 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
   );
 
   const handleSubmit = async () => {
+    if (!validTypes) return setError('Select the same active AWB Type for every House AWB.');
     setSubmitting(true);
     setError('');
     try {
@@ -355,7 +356,7 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
           senderCountry: mawb.agentCountry,
           receiverName: mawb.agentName,
           receiverCompany: mawb.agentCompany,
-          shipmentType: hawbs.find(h => h.awbType)?.awbType || 'CAN_GUANGZHOU',
+          shipmentType: hawbs[0].awbType,
           paymentMode: 'PP',
           currency: 'USD',
         }),
@@ -424,7 +425,7 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
             customsValue: hawb.customsValue,
             insurance: hawb.insurance,
             orderNumber: hawb.orderNumber || undefined,
-            shipmentType: hawb.awbType || undefined,
+            shipmentType: hawb.awbType,
           }),
         });
         if (!hawbRes.ok) throw new Error('Failed to create House AWB');
@@ -678,14 +679,14 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
 
                         <div className="mt-3 grid gap-3 sm:grid-cols-2">
                           <div className="space-y-1">
-                            <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">AWB Type</Label>
+                            <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">AWB Type <span className="text-red-500">*</span></Label>
                             <select
-                              value={hawb.awbType}
+                              aria-label="AWB Type" required value={hawb.awbType}
                               onChange={(e) => updateHawbAwbType(hawb.id, e.target.value)}
                               className="flex h-8 w-full rounded-lg border border-gray-200 bg-white px-3 py-1 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white"
                             >
                               <option value="">Select AWB Type</option>
-                              {awbTypes.map(t => <option key={t.code} value={t.code}>{t.label}</option>)}
+                              {awbTypes.map(t => <option key={t.code} value={t.code}>{t.label}{t.code === 'HKG_HONGKONG' ? ' · Explosives' : ''}</option>)}
                             </select>
                           </div>
                           <div className="space-y-1">

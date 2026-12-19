@@ -257,11 +257,12 @@ export class WorkflowEngine {
         // Attach and transition the selected HAWBs in the same transaction as
         // the MAWB state change. This prevents a failed workflow transition
         // from leaving HAWBs assigned without its parent transition/audit.
+        const parent = await tx.masterAWB.findUniqueOrThrow({ where: { id: entityId }, select: { shipmentType: true } });
         const attached = await tx.houseAWB.updateMany({
           where: {
             id: { in: houseAWBIds },
             deletedAt: null,
-            OR: [{ masterAWBId: null }, { masterAWBId: entityId }],
+            masterAWBId: null, workflowStage: "EXPORT", workflowStatus: "ACCEPTED", shipmentType: parent.shipmentType,
           },
           data: { masterAWBId: entityId },
         });
@@ -275,7 +276,7 @@ export class WorkflowEngine {
 
         const totals = await tx.houseAWB.aggregate({
           where: { masterAWBId: entityId, deletedAt: null },
-          _sum: { pieces: true, weight: true, volume: true },
+          _sum: { pieces: true, weight: true, volume: true, chargeableWeight: true },
         });
         await tx.masterAWB.update({
           where: { id: entityId },
@@ -283,6 +284,7 @@ export class WorkflowEngine {
             awbPieces: totals._sum.pieces || 0,
             awbWeight: totals._sum.weight || 0,
             volume: totals._sum.volume || 0,
+            chargeableWeight: totals._sum.chargeableWeight || 0,
           },
         });
       }

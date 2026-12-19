@@ -83,6 +83,7 @@ const exportQuickActions: Record<string, QuickAction[]> = {
 
 const exportTransitions: WorkflowTransition[] = [
   // Simplified flow -----------------------------------------------------------
+  { from: ExportWorkflowStatus.DRAFT, to: ExportWorkflowStatus.ACCEPTED, action: "ACCEPT_HAWB", requiredPermission: "house-awb.create", auditEvent: "export.hawb_accepted" },
   { from: ExportWorkflowStatus.DRAFT, to: ExportWorkflowStatus.ACCEPTED, action: "ACCEPT_MAWB", requiredPermission: "master-awb.update", auditEvent: "export.mawb_accepted" },
   { from: ExportWorkflowStatus.VALIDATED, to: ExportWorkflowStatus.LOADED, action: "ASSIGN_HAWB", requiredPermission: "master-awb.update", auditEvent: "export.loaded", hawbToStatus: "LOADED" },
   { from: ExportWorkflowStatus.HAWB_GENERATED, to: ExportWorkflowStatus.LOADED, action: "ASSIGN_HAWB", requiredPermission: "master-awb.update", auditEvent: "export.loaded", hawbToStatus: "LOADED" },

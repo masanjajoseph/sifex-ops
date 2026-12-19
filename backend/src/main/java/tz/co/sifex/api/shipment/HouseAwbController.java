@@ -54,7 +54,7 @@ public class HouseAwbController {
         for (String key : keys) { if (row.containsKey(key)) row.put(key, json(row.get(key))); }
     }
     private void normalizeHouseAwb(Map<String, Object> row) {
-        normalizeJson(row, "shipper", "receiver", "masterAWB", "billingRecords");
+        normalizeJson(row, "shipper", "receiver", "masterAWB", "billingRecords", "parcels");
     }
 
     @GetMapping("/{id}")
@@ -72,8 +72,12 @@ public class HouseAwbController {
                        h.warehouse_status::text as "warehouseStatus", h.billing_status::text as "billingStatus",
                        h.hs_code as "hsCode", h.origin_country as "originCountry", h.destination_country as "destinationCountry",
                        h.created_at as "createdAt", h.updated_at as "updatedAt",
-                       jsonb_build_object('id', s.id::text, 'name', s.name, 'phone', s.phone, 'email', s.email) as "shipper",
-                       jsonb_build_object('id', r.id::text, 'name', r.name, 'phone', r.phone, 'email', r.email) as "receiver",
+                       coalesce((select jsonb_agg(jsonb_build_object('id', p.id::text, 'barcode', p.barcode,
+                           'description', p.description, 'quantity', p.quantity, 'actualWeight', p.actual_weight,
+                           'parcelTrackingNumber', p.parcel_tracking_number, 'length', p.length, 'width', p.width, 'height', p.height)
+                           order by p.created_at) from parcels p where p.house_awb_id=h.id), '[]'::jsonb) as "parcels",
+                       jsonb_build_object('id', s.id::text, 'name', s.name, 'phone', s.phone, 'email', s.email, 'address', s.address, 'city', s.city, 'country', s.country) as "shipper",
+                       jsonb_build_object('id', r.id::text, 'name', r.name, 'phone', r.phone, 'email', r.email, 'address', r.address, 'city', r.city, 'country', r.country) as "receiver",
                        case when m.id is null then null else jsonb_build_object('id', m.id::text, 'awbNumber', m.awb_number, 'cargoStatus', m.cargo_status::text, 'workflowStatus', m.workflow_status, 'workflowStage', m.workflow_stage::text,
                            'originStation', jsonb_build_object('code', os.code, 'name', os.name),
                            'destinationStation', jsonb_build_object('code', ds.code, 'name', ds.name)) end as "masterAWB"
@@ -94,12 +98,21 @@ public class HouseAwbController {
         if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser user)) {
             return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
         }
+        if (!(body.get("shipmentType") instanceof String shipmentType) || shipmentType.isBlank() ||
+                !Boolean.TRUE.equals(jdbc.queryForObject("""
+                    select exists(select 1 from awb_types
+                      where code = :code and is_active and deleted_at is null
+                      and code = any(enum_range(null::"ShipmentType")::text[]))
+                    """, new MapSqlParameterSource("code", shipmentType), Boolean.class))) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Select an active AWB Type."));
+        }
         Map<String, Object> prefixes = getPrefixes();
         String houseAWBNumber = asString(body.get("houseAWBNumber"));
         if (houseAWBNumber == null) houseAWBNumber = nextHawbNumber(String.valueOf(prefixes.get("hawbPrefix")));
         String trackingNumber = asString(body.get("trackingNumber"));
         if (trackingNumber == null) {
-            String suffix = houseAWBNumber.contains("-") ? houseAWBNumber.substring(houseAWBNumber.lastIndexOf('-') + 1) : String.valueOf(System.currentTimeMillis());
+            // Keep the date because the sequence starts over each day.
+            String suffix = houseAWBNumber.replaceFirst("^.*-([0-9]{8}-[0-9]+)$", "$1");
             trackingNumber = prefixes.get("trackingPrefix") + "-HAWB-" + suffix;
         }
         String id = UUID.randomUUID().toString();
@@ -121,7 +134,7 @@ public class HouseAwbController {
                 .addValue("length", asDouble(body.get("length"))).addValue("width", asDouble(body.get("width"))).addValue("height", asDouble(body.get("height")))
                 .addValue("freight", asDouble(body.get("freight"))).addValue("freightRate", asDouble(body.get("freightRate"))).addValue("insurance", asDouble(body.get("insurance")))
                 .addValue("currency", asStringOrDefault(body.get("currency"), "USD")).addValue("customsValue", asDouble(body.get("customsValue")))
-                .addValue("paymentMode", asStringOrDefault(body.get("paymentMode"), "PP")).addValue("shipmentType", asStringOrDefault(body.get("shipmentType"), "CAN_GUANGZHOU"))
+                .addValue("paymentMode", asStringOrDefault(body.get("paymentMode"), "PP")).addValue("shipmentType", shipmentType)
                 .addValue("hs", asStringOrDefault(body.get("hsCode"), "")).addValue("originCountry", asStringOrDefault(body.get("originCountry"), "")).addValue("destCountry", asStringOrDefault(body.get("destinationCountry"), ""))
                 .addValue("createdBy", user.userId()));
         if (masterAWBId != null) recalcMasterTotals(masterAWBId);

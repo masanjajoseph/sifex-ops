@@ -277,7 +277,7 @@ export default function MasterAWBDtailPage() {
               </div>
               <div>
                 <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Volume</p>
-                <p className="mt-1 text-sm font-medium text-gray-900 dark:text-white">{shipment.volume.toFixed(2)} m³</p>
+                <p className="mt-1 text-sm font-medium text-gray-900 dark:text-white">{(shipment.volume / 1e6).toFixed(3)} m³</p>
               </div>
               <div>
                 <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Chargeable</p>
@@ -521,7 +521,7 @@ function HawbRow({ hawb, onRefresh, canTransfer }: { hawb: ShipmentDetail['house
         <button type="button" onClick={() => router.push(`/workspace/house-awb/${hawb.id}`)} className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400">
           {hawb.houseAWBNumber}
         </button>
-        <p className="text-xs text-gray-500 dark:text-gray-400">{hawb.pieces} pcs · {hawb.weight} kg · {hawb.parcels.length} parcels · {hawb.shipmentType?.replace(/_/g, ' ')}</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400">{hawb.pieces} pcs · {hawb.weight} kg · {hawb.parcels?.length ?? 0} {hawb.parcels?.length === 1 ? 'parcel' : 'parcels'} · {hawb.shipmentType?.replace(/_/g, ' ')}</p>
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {moveError && <span className="text-xs text-red-500">{moveError}</span>}

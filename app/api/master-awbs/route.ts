@@ -142,7 +142,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiError(new Error("Origin and destination must be selected Active Stations"), 400);
   }
   const awbNumber = body.awbNumber || await nextMawbNumber(prefixes.mawbPrefix, station.code);
-  const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-MAWB-${station.code}-${awbNumber.split("-").at(-1)}`;
+  const trackingNumber = body.trackingNumber || `${prefixes.trackingPrefix}-MAWB-${station.code}-${awbNumber.replace(/^.*-([0-9]{8}-[0-9]+)$/, "$1")}`;
 
   const [masterAWB] = await Promise.all([
     prisma.masterAWB.create({
@@ -150,7 +150,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
         createdById: session.user.id,
         awbNumber,
         trackingNumber,
-        shipmentType: body.shipmentType || ShipmentType.CAN_GUANGZHOU,
+        shipmentType: station.code === "HKG" ? ShipmentType.HKG_HONGKONG : body.shipmentType || ShipmentType.CAN_GUANGZHOU,
         paymentMode: body.paymentMode || PaymentMode.PP,
         currency: body.currency || "USD",
         customsValue: body.customsValue || 0,

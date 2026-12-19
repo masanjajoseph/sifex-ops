@@ -57,7 +57,8 @@ export default function HouseAWBPage() {
       if (res.ok) {
         const json = await res.json();
         setData(json.data || []);
-        if (json.pagination) setPagination(json.pagination);
+        const pageInfo = json.pagination ?? json.meta;
+        if (pageInfo) setPagination(pageInfo);
       }
     } catch { /* fallback */ } finally {
       setLoading(false);

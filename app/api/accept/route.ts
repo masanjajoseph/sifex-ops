@@ -25,6 +25,9 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   const data = parsed.data;
+  if (!await prisma.aWBType.findFirst({ where: { code: data.shipmentType, isActive: true, deletedAt: null } })) {
+    return apiError(new Error("Select an active AWB Type."), 400);
+  }
   const totalPieces = data.parcels.reduce((sum, p) => sum + p.quantity, 0);
   const totalWeight = data.parcels.reduce((sum, p) => sum + p.actualWeight, 0);
   const totalVolume = data.parcels.reduce((sum, p) => {

@@ -316,7 +316,8 @@ export default function ExportPage() {
       const res = await fetch(`/api/house-awbs?${params}`, { cache: 'no-store' });
       if (!res.ok) throw new Error('Failed to load accepted House AWBs');
       const json = await res.json();
-      const rows = json.data || [];
+      const type = exports.find(m => m.id === mawbId)?.shipmentType;
+      const rows = (json.data || []).filter((h: { shipmentType: string }) => type && h.shipmentType === type);
       setAvailableHawbs(rows);
       setAssignSelected(rows.map((h: { id: string }) => h.id));
     } catch (e) {

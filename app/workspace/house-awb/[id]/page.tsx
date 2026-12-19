@@ -135,7 +135,7 @@ export default function HouseAWBDetailPage() {
     );
   }
 
-  const totalVolume = hawb.parcels.reduce((s, p) => s + (p.length * p.width * p.height), 0);
+  const totalVolume = hawb.parcels.reduce((s, p) => s + (p.length * p.width * p.height * p.quantity), 0);
   const totalActualW = hawb.parcels.reduce((s, p) => s + p.actualWeight, 0);
 
   return (
@@ -201,7 +201,7 @@ export default function HouseAWBDetailPage() {
               </div>
               <div>
                 <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Volume</p>
-                <p className="mt-1 text-sm font-medium text-gray-900 dark:text-white">{(hawb.volume || totalVolume / 1e6).toFixed(2)} m³</p>
+                <p className="mt-1 text-sm font-medium text-gray-900 dark:text-white">{((hawb.volume || totalVolume) / 1e6).toFixed(3)} m³</p>
               </div>
               <div>
                 <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Chargeable</p>
