@@ -150,7 +150,7 @@ export const SYSTEM_MODULES: ModuleDefinition[] = [
     path: "/workspace/hr",
     color: "bg-pink-500",
     category: ModuleCategory.MANAGEMENT,
-    requiredPermissions: ["hr.view", "hr.leave"],
+    requiredPermissions: ["hr.view", "hr.leave", "hr.supervise"],
     mobileVisible: true,
     sidebarConfig: {
       order: 7,

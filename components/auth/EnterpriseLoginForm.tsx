@@ -1,5 +1,7 @@
 "use client";
 
+import {useRouter} from 'next/navigation';
+import Link from 'next/link';
 import { useState, useCallback } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -20,6 +22,7 @@ const loginSchema = z.object({
 type LoginFormData = z.infer<typeof loginSchema>;
 
 export function EnterpriseLoginForm() {
+  const router=useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -69,14 +72,14 @@ export function EnterpriseLoginForm() {
       } catch {
         await clearOfflineData();
       }
-      window.location.assign(user.permissions?.includes("driver.view") &&
+      router.replace(user.permissions?.includes("driver.view") &&
         (new URLSearchParams(location.search).get("callbackUrl") === "/driver" || user.roles?.includes("RIDER"))
         ? "/driver" : "/workspace");
     } catch (err) {
       console.error("[login] signIn failed", err);
       setServerError("Authentication failed. Please try again.");
     }
-  }, [factor, code]);
+  }, [factor, code, router]);
 
   const checkCapsLock = useCallback((e: React.KeyboardEvent) => {
     setCapsLock(e.getModifierState("CapsLock"));
@@ -127,12 +130,12 @@ export function EnterpriseLoginForm() {
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <Label htmlFor="password">Password</Label>
-            <a
+            <Link
               href="/forgot-password"
               className="text-xs text-primary hover:text-primary/80 transition-colors"
             >
               Forgot?
-            </a>
+            </Link>
           </div>
           <div className="relative">
             <Input

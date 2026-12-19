@@ -211,6 +211,7 @@ export default function ExportPage() {
     id: staff.user.id, roles: staff.user.roles ?? [], permissions: staff.user.permissions ?? [],
   }, grant);
   const router = useRouter();
+  const [listWarning,warn]=useState('');
   const [exports, setExports] = useState<MasterAWB[]>([]);
   const [stats, setStats] = useState<DashboardStats>({
     acceptedCount: 0, loadedCount: 0, manifestedCount: 0,
@@ -254,6 +255,8 @@ export default function ExportPage() {
       if (statusFilter !== 'all') params.set('status', statusFilter);
 
       const res = await fetch(`/api/master-awbs?${params}`, { signal, cache: 'no-store' });
+      if (!res.ok)throw Error();
+      warn(res.headers.has('X-Sifex-Offline')?'Offline · showing saved shipments':'');
       if (res.ok) {
         const j = await res.json();
         setExports(j.data || []);
@@ -262,7 +265,7 @@ export default function ExportPage() {
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
-      if (!silent) setExports([]);
+      warn('Unable to refresh shipments. Check your connection before continuing.');
     } finally {
       if (!signal?.aborted && !silent) setIsLoading(false);
     }
@@ -403,13 +406,14 @@ export default function ExportPage() {
 
   return (
     <div className="space-y-6">
+      {listWarning&&<p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{listWarning}</p>}
       <PageHeader
         title="Export Operations"
         description="Manage the export pipeline from accepted cargo to in-transit shipments"
         breadcrumbs={[{ label: 'Workspace', href: '/workspace' }, { label: 'Export Operations' }]}
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => refresh(false)}>
+            <Button variant="outline" size="sm" disabled={isLoading} onClick={() => refresh(false)}>
               <RefreshCw className="mr-1 h-4 w-4" /> Refresh
             </Button>
             {can('house-awb.create') && <Button variant="outline" size="sm" onClick={() => router.push('/workspace/export/new?mode=hawb')}>
@@ -422,7 +426,7 @@ export default function ExportPage() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <StatCard label="Accepted" value={stats.acceptedCount} icon={<CheckCircle className="h-5 w-5" />} />
         <StatCard label="Loaded" value={stats.loadedCount} icon={<Package className="h-5 w-5" />} />
         <StatCard label="Manifested" value={stats.manifestedCount} icon={<FileText className="h-5 w-5" />} />
@@ -432,7 +436,7 @@ export default function ExportPage() {
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-1 items-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center">
           <SearchInput
             placeholder="Search by AWB, tracking, sender, receiver..."
             value={search}
@@ -450,7 +454,7 @@ export default function ExportPage() {
         <span className="text-sm text-gray-500 dark:text-gray-400">{total} total shipments</span>
       </div>
 
-      {isLoading ? (
+      {isLoading && !exports.length ? (
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="h-16 animate-pulse rounded-lg bg-gray-100 dark:bg-gray-800" />
@@ -461,29 +465,29 @@ export default function ExportPage() {
           icon={<Plane className="h-12 w-12" />}
           title="No export shipments"
           description={search || statusFilter !== 'all' ? 'No shipments match your filters.' : 'Accept cargo to create export shipments.'}
-          action={!search && statusFilter === 'all' ? (
+          action={can('export.create') && !search && statusFilter === 'all' ? (
             <Button onClick={() => router.push('/workspace/export/new')}>
               <Plus className="mr-1 h-4 w-4" /> Create First Export
             </Button>
           ) : undefined}
         />
       ) : (
-        <div className="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
+        <div className="rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="divide-y divide-gray-100 dark:divide-gray-800">
             {exports.map((e) => {
               const stepIx = WORKFLOW_STEPS.findIndex(s => s.key === stepKeyForStatus(e.workflowStatus));
               return (
                 <div key={e.id}>
                   <div
-                    className="flex cursor-pointer items-center justify-between px-5 py-3 transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                    className="flex cursor-pointer flex-col items-start gap-3 p-4 md:flex-row md:items-center md:justify-between transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
                     onClick={() => router.push(`/workspace/master-awb/${e.id}`)}
                   >
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0 max-w-full flex-1 break-words">
+                      <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-medium text-gray-900 dark:text-white">{e.awbNumber}</p>
                         <span className="text-xs text-gray-400">#{e.trackingNumber}</span>
                         {stepIx >= 0 && (
-                          <div className="flex items-center gap-1">
+                          <div className="flex max-w-full flex-wrap items-center gap-1">
                             {WORKFLOW_STEPS.map((s, i) => {
                               const isComplete = i < stepIx;
                               const isCurrent = i === stepIx;

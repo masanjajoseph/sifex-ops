@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import {
   ArrowUpRight, BarChart3, ChevronRight, FilePlus2, FileText, MapPin, Package,
@@ -58,10 +59,10 @@ export function WorkspaceDirectory({ permissions, roles }: { permissions: string
         </h2>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3">
           {shortcuts.map(({ label, href, icon: Icon }, index) => (
-            <a key={href} href={href} className={`flex min-h-12 items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 sm:flex-1 sm:whitespace-nowrap ${index === 0 ? 'bg-[#cf0024] hover:bg-red-700' : 'bg-white/10 hover:bg-white/20'}`}>
+            <Link key={href} href={href} className={`flex min-h-12 items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 sm:flex-1 sm:whitespace-nowrap ${index === 0 ? 'bg-[#cf0024] hover:bg-red-700' : 'bg-white/10 hover:bg-white/20'}`}>
               <Icon aria-hidden className="size-4 shrink-0" />{label}
               <ArrowUpRight aria-hidden className="ml-auto hidden size-4 opacity-60 md:block" />
-            </a>
+            </Link>
           ))}
         </div>
       </nav>
@@ -85,14 +86,14 @@ export function WorkspaceDirectory({ permissions, roles }: { permissions: string
                 {modules.map(mod => {
                   const Icon = icons[mod.icon] ?? Package;
                   return (
-                    <a key={mod.id} href={mod.path} className="group flex min-h-20 items-center gap-3 p-3 transition-colors hover:bg-gray-50 focus-visible:outline-offset-[-3px] dark:hover:bg-gray-800">
+                    <Link key={mod.id} href={mod.path} className="group flex min-h-20 items-center gap-3 p-3 transition-colors hover:bg-gray-50 focus-visible:outline-offset-[-3px] dark:hover:bg-gray-800">
                       <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${tone}`}><Icon aria-hidden className="size-[18px]" /></span>
                       <span className="flex-1">
                         <span className="block text-sm font-semibold">{mod.name}</span>
                         <span className="mt-0.5 block text-xs leading-4 text-gray-500 dark:text-gray-400">{mod.description}</span>
                       </span>
                       <ChevronRight aria-hidden className="size-4 shrink-0 text-gray-400 group-hover:text-blue-500" />
-                    </a>
+                    </Link>
                   );
                 })}
               </div>

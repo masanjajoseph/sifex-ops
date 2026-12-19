@@ -43,3 +43,29 @@ test('only applicant confirms receipt and only once', () => {
   assert.deepEqual(transition(row, owner, []), { next: 'RECEIVED', actions: ['RECEIVE'] });
   assert.equal(transition({ ...row, status: 'RECEIVED' }, owner, []), undefined);
 });
+
+test('leave is routed to the assigned supervisor before an independent HR signature', () => {
+  const submission: Entry = {
+    actor: owner,
+    name: 'Staff',
+    action: 'SUBMIT',
+    at: '',
+    note: '',
+    image: '',
+    details: { supervisorId: 'lead' },
+  };
+  const row = { owner, status: 'SUPERVISOR' as const, history: [submission] };
+  assert.ok(
+    canOpen({ id: 'lead', roles: [], permissions: ['hr.supervise'] }, '/workspace/hr', new URLSearchParams())
+  );
+  assert.equal(transition(row, 'other', ['hr.supervise']), undefined);
+  assert.equal(transition(row, 'lead', ['hr.leave']), undefined);
+  assert.equal(transition(row, 'lead', ['hr.supervise'])?.next, 'HR');
+  const review = {
+    ...row,
+    status: 'HR' as const,
+    history: [submission, { ...submission, action: 'SUPERVISE' as const, actor: 'lead' }],
+  };
+  assert.equal(transition(review, 'lead', ['hr.leave']), undefined);
+  assert.equal(transition(review, 'hr', ['hr.leave'])?.next, 'APPROVED');
+});

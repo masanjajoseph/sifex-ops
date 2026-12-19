@@ -1,5 +1,6 @@
 "use client";
 
+import Link from 'next/link';
 import { useState, useCallback } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -132,13 +133,13 @@ export function ForgotPasswordForm() {
       )}
 
       <div className="pt-2 border-t border-border/30">
-        <a
+        <Link
           href="/login"
           className="inline-flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           Back to sign in
-        </a>
+        </Link>
       </div>
     </div>
   );

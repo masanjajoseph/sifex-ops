@@ -1,4 +1,5 @@
 'use client';
+import { useSigningPin } from '@/components/ui/SigningPin';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -17,6 +18,7 @@ const panel = 'rounded-xl border bg-white p-5 dark:bg-gray-900 dark:border-gray-
 const money = (n: number) => 'TZS ' + n.toLocaleString('en-US');
 
 export function Expenses({ back }: { back: (requestId?: string) => void }) {
+  const { ask, dialog } = useSigningPin();
   const [rows, setRows] = useState<Row[]>([]),
     [canRecord, setCanRecord] = useState(false);
   const [editing, setEditing] = useState<Row | 'manual' | null>(null);
@@ -60,7 +62,15 @@ export function Expenses({ back }: { back: (requestId?: string) => void }) {
             expenseAmount: Number(values.expenseAmount),
             returned: Number(values.returned),
           };
-    (f.elements.namedItem('pin') as HTMLInputElement).value = '';
+    if (!navigator.onLine) return setError('Reconnect to sign this expense.');
+    const pin = await ask({
+      title: editing === 'manual' ? 'Record expense' : 'Verify voucher',
+      detail:
+        editing === 'manual'
+          ? values.payee + ' · TZS ' + values.amount
+          : editing.reference + ' · TZS ' + values.expenseAmount,
+    });
+    if (!pin) return;
     setError('');
     setMessage('');
     setBusy(true);
@@ -68,7 +78,7 @@ export function Expenses({ back }: { back: (requestId?: string) => void }) {
       const res = await fetch('/api/staff-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ ...data, pin }),
       });
       const result = await res.json();
       if (!res.ok) {
@@ -111,7 +121,8 @@ export function Expenses({ back }: { back: (requestId?: string) => void }) {
   );
   const totals = summarize(visible);
   return (
-    <main className="space-y-5 text-sm text-gray-900 dark:text-gray-100">
+    <main className="space-y-5 text-gray-900 dark:text-gray-100">
+      {dialog}
       <PageHeader
         title="Expenses"
         description="Paid petty cash vouchers appear here automatically. Only verified spending and manual expenses count towards expenses."
@@ -215,19 +226,6 @@ export function Expenses({ back }: { back: (requestId?: string) => void }) {
           <label>
             Expense category
             <input required name="category" minLength={2} maxLength={100} className={field} />
-          </label>
-          <label>
-            Signing PIN
-            <input
-              className={field}
-              name="pin"
-              type="password"
-              inputMode="numeric"
-              pattern="[0-9]{4}"
-              maxLength={4}
-              autoComplete="off"
-              required
-            />
           </label>
           <div className="flex gap-3 sm:col-span-2">
             <Button disabled={busy} type="submit">

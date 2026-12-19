@@ -1,4 +1,6 @@
 'use client';
+import Link from 'next/link';
+import { useSigningPin } from '@/components/ui/SigningPin';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Banknote,
@@ -10,6 +12,8 @@ import {
   RefreshCw,
   Wallet,
 } from 'lucide-react';
+import { OfficeFields, OfficeDetails, roles } from './OfficeFields';
+import { useSession } from 'next-auth/react';
 import { Expenses } from './Expenses';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -33,24 +37,10 @@ const ref = (r: RecordView) => r.id.slice(0, 8).toUpperCase();
 function Sign({ busy, title }: { busy: boolean; title: string }) {
   return (
     <div className="mt-4 space-y-3 border-t pt-4 print:hidden">
-      <label className="block font-medium">
-        Your signing PIN
-        <input
-          className={field + ' tracking-widest'}
-          required
-          name="pin"
-          autoComplete="off"
-          type="password"
-          placeholder="••••"
-          inputMode="numeric"
-          pattern="[0-9]{4}"
-          maxLength={4}
-        />
-      </label>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <a className="text-xs text-blue-600 underline" href="/workspace/profile">
+        <Link className="text-xs text-blue-600 underline" href="/workspace/profile">
           Set up PIN and signature
-        </a>
+        </Link>
         <Button disabled={busy} type="submit">
           {busy ? 'Signing…' : title}
         </Button>
@@ -72,6 +62,7 @@ function Badge({ status }: { status: RecordView['status'] }) {
   );
 }
 export function StaffRequests({ scope }: { scope: keyof typeof names }) {
+  const { ask, dialog } = useSigningPin();
   const [expenses, setExpenses] = useState(false);
   const staff = scope === 'staff';
   const [rows, setRows] = useState<RecordView[]>([]),
@@ -84,6 +75,35 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
     [loading, setLoading] = useState(true);
   const [error, setError] = useState(''),
     [message, setMessage] = useState('');
+  const { data: session } = useSession();
+  const draftKey = staff && kind && session?.user?.id ? 'sifex-form:' + session.user.id + ':' + kind : null;
+  useEffect(() => {
+    if (staff && new URLSearchParams(location.search).get('form') === 'PETTY_CASH') setKind('PETTY_CASH');
+  }, [staff]);
+  useEffect(() => {
+    const form = document.querySelector<HTMLFormElement>('#staff-form');
+    if (!draftKey || !form) return;
+    // Tab-only, intentionally exclude payroll, personal information, PINs and free text.
+    const names = ['startDay', 'endDay', 'category', 'info.hours', 'info.duration', 'repayment', 'amount'];
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(draftKey) || '{}');
+      for (const name of names) {
+        const el = form.elements.namedItem(name) as HTMLInputElement | null;
+        if (el && saved[name] && !el.value) el.value = saved[name];
+      }
+    } catch {}
+    function save() {
+      try {
+        const data = new FormData(form!);
+        sessionStorage.setItem(
+          draftKey!,
+          JSON.stringify(Object.fromEntries(names.filter((n) => data.has(n)).map((n) => [n, data.get(n)])))
+        );
+      } catch {}
+    }
+    form.addEventListener('input', save);
+    return () => form.removeEventListener('input', save);
+  }, [draftKey]);
   const url = '/api/staff-requests?scope=' + scope;
   const load = useCallback(async () => {
     setLoading(true);
@@ -98,7 +118,13 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
     }
   }, [url]);
   useEffect(() => {
+    const reload = () => {
+      setError('');
+      void load();
+    };
     void load();
+    window.addEventListener('online', reload);
+    return () => window.removeEventListener('online', reload);
   }, [load]);
   async function open(id: string) {
     setBusy(true);
@@ -121,12 +147,40 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
     if (busy) return;
     const form = e.currentTarget,
       fields = Object.fromEntries(new FormData(form));
+    const details = Object.fromEntries(
+      Object.keys(fields)
+        .filter((k) => k.startsWith('info.'))
+        .map((k) => [k.slice(5), fields[k]])
+    );
+    for (const key of Object.keys(details)) delete fields['info.' + key];
+    if (kind === 'LEAVE') {
+      const days = 1 + (Date.parse(String(fields.endDay)) - Date.parse(String(fields.startDay))) / 86400000;
+      if (days < 1 || Number(details.hours) > days * 8)
+        return setError('Check dates and hours. Each day allows up to eight hours.');
+      if (fields.category === 'Compassionate' && days > 2)
+        return setError('Compassionate leave is limited to two days.');
+      if (
+        ((fields.category === 'Sick' && days >= 2) || fields.category === 'Time off in lieu') &&
+        !String(details.evidence).trim()
+      )
+        return setError('Provide the medical certificate or prior approval reference.');
+    }
     const payload = {
+      details,
       ...fields,
       ...(kind ? { kind, action: 'SUBMIT' } : { id: selected?.id, action }),
       ...(fields.amount ? { amount: Number(fields.amount) } : {}),
     };
-    (form.elements.namedItem('pin') as HTMLInputElement).value = '';
+    if (!navigator.onLine) return setError('Reconnect to sign. Your form is still open.');
+    const pin = await ask({
+      title: kind ? 'Sign & submit' : labels[action!],
+      detail: kind
+        ? kinds[kind] +
+          ' · ' +
+          (fields.amount ? money(Number(fields.amount)) : fields.startDay + ' → ' + fields.endDay)
+        : selected!.requester + ' · ' + summary(selected!) + ' · #' + ref(selected!),
+    });
+    if (!pin) return;
     setBusy(true);
     setError('');
     setMessage('');
@@ -134,13 +188,17 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
       const r = await fetch('/api/staff-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, pin }),
       });
       const d = await r.json();
       if (!r.ok) {
         setError(d.error || 'Unable to sign.');
         return;
       }
+      if (draftKey)
+        try {
+          sessionStorage.removeItem(draftKey);
+        } catch {}
       setMessage(kind ? 'Request signed and submitted.' : 'Signature recorded.');
       setFilter('');
       setQuery('');
@@ -177,6 +235,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
     );
   return (
     <main className="space-y-5 text-sm text-slate-900 dark:text-slate-100">
+      {dialog}
       <style>
         {
           '@media print{body *{visibility:hidden} #voucher,#voucher *{visibility:visible}#voucher{position:absolute;inset:0;width:100%;color:black;background:white;border:0}#voucher img{max-height:70px}}'
@@ -239,11 +298,11 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
                   setError('');
                 }}
                 className={
-                  'flex items-center gap-3 rounded-xl border p-3 text-left font-medium hover:border-rose-400 ' +
+                  'flex min-h-24 flex-col items-start justify-between gap-3 rounded-2xl border p-4 text-left font-semibold shadow-sm hover:border-rose-400 ' +
                   (kind === k ? 'bg-[#181834] text-white' : 'bg-white dark:border-gray-700 dark:bg-gray-900')
                 }
               >
-                <Icon className="size-5 shrink-0 text-rose-500" />
+                <Icon className="size-8 shrink-0 rounded-lg bg-rose-50 p-1.5 text-[#d00020]" />
                 {kinds[k]}
               </button>
             );
@@ -280,7 +339,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
             ))}
           </select>
           {!details && alert}
-          {loading ? (
+          {loading && !rows.length ? (
             <p>Loading…</p>
           ) : filtered.length === 0 ? (
             <p className="py-6 text-center text-slate-500">No requests to show.</p>
@@ -334,15 +393,34 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
             </div>
           )}
           {kind && (
-            <form key={kind} onSubmit={sign} className="space-y-4">
+            <form id="staff-form" key={kind} onSubmit={sign} className="space-y-4">
               <h2 className="text-xl font-semibold">{kinds[kind]}</h2>
+              <p className="text-sm text-slate-500">
+                {session?.user?.name} · {new Date().toLocaleDateString('en-GB')}
+              </p>
+              <OfficeFields kind={kind} />
               {kind === 'LEAVE' ? (
                 <>
                   <label className="block">
                     Leave type
-                    <select className={field} name="category" required>
-                      {['Annual', 'Sick', 'Parental', 'Compassionate', 'Unpaid', 'Other'].map((t) => (
-                        <option key={t}>{t}</option>
+                    <select className={field} name="category" required defaultValue="">
+                      <option value="">Choose leave type</option>
+                      {[
+                        'Annual',
+                        'Sick',
+                        'Parental',
+                        'Compassionate',
+                        'Unpaid',
+                        'Time off in lieu',
+                        'Other',
+                      ].map((t) => (
+                        <option key={t} value={t}>
+                          {t === 'Sick'
+                            ? 'Sick / carer’s leave'
+                            : t === 'Compassionate'
+                              ? 'Bereavement / compassionate'
+                              : t}
+                        </option>
                       ))}
                     </select>
                   </label>
@@ -396,6 +474,24 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
                 {kind === 'PETTY_CASH' ? 'Expense details and cost breakdown' : 'Reason for request'}
                 <textarea className={field} rows={3} minLength={3} maxLength={1000} name="purpose" required />
               </label>
+              <p className="text-xs text-slate-500">
+                Dates, amounts and repayment schedule stay in this tab until submission or sign-out. Reconnect
+                to sign.
+              </p>
+              {draftKey && (
+                <button
+                  type="button"
+                  className="text-xs underline"
+                  onClick={(e) => {
+                    e.currentTarget.form?.reset();
+                    try {
+                      sessionStorage.removeItem(draftKey);
+                    } catch {}
+                  }}
+                >
+                  Clear form
+                </button>
+              )}
               {alert}
               <Sign busy={busy} title="Sign & submit" />
             </form>
@@ -413,11 +509,23 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
                     Print
                   </button>
                 </div>
+                <div className="border-b border-rose-600 pb-3 text-xs">
+                  <strong>SIFONGO FREIGHT AND LOGISTICS COMPANY LIMITED</strong>
+                  <p>
+                    P.O. Box 76992 · Kipawa Street, Plot 236 · Zackem Plaza, 1st Floor · Ilala, Dar es Salaam
+                  </p>
+                  <p>+255 753 667 765 · info@sifongo.co.tz · www.sifongo.co.tz</p>
+                  {selected.kind === 'PETTY_CASH' && <p>TIN 136-642-626 · VRN 40-030176-U</p>}
+                </div>
                 <h2 className="text-xl font-semibold">{kinds[selected.kind]}</h2>
                 <Badge status={selected.status} />
                 <div className="rounded-xl bg-slate-100 p-4 dark:bg-slate-800 print:bg-white">
-                  <strong>{selected.requester}</strong> ·{' '}
-                  {new Date(selected.createdAt).toLocaleDateString('en-GB')}
+                  <OfficeDetails details={selected.history?.[0]?.details} />
+                  <strong>
+                    {selected.kind === 'PETTY_CASH' ? 'To · ' : 'Employee · '}
+                    {selected.requester}
+                  </strong>{' '}
+                  · {new Date(selected.createdAt).toLocaleDateString('en-GB')}
                   <p className="mt-2 text-lg font-semibold">
                     {selected.category && selected.category + ' · '}
                     {summary(selected)}
@@ -441,14 +549,15 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
                       key={h.action}
                       className="break-inside-avoid rounded-xl border p-3 dark:border-gray-700"
                     >
-                      <strong>{labels[h.action]}</strong>
+                      <strong>{roles[h.action] || labels[h.action]}</strong>
+                      {h.action === 'APPROVE' && <OfficeDetails details={h.details} />}
                       <p>{h.name}</p>
                       <p className="text-xs">{new Date(h.at).toLocaleString('en-GB')}</p>
                       {h.note && <p className="my-2">{h.note}</p>}
                       <img
                         src={h.image}
                         alt={'Signature of ' + h.name}
-                        className="mt-2 h-16 w-full bg-white object-contain"
+                        className="mt-2 h-16 w-full border-b border-[#d00020] bg-white object-contain"
                       />
                     </div>
                   ))}
@@ -484,6 +593,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
               {action && (
                 <form key={action} onSubmit={sign} className="mt-4 space-y-3 print:hidden">
                   <strong>{labels[action]}</strong>
+                  <OfficeFields kind={action} />
                   {action === 'REJECT' && (
                     <label className="block">
                       Reason
@@ -508,7 +618,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
                         </select>
                       </label>
                       <label className="block">
-                        Voucher or transaction reference
+                        Cheque number, voucher or transaction reference
                         <input className={field} name="reference" minLength={3} maxLength={100} required />
                       </label>
                     </>

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from 'next/link';
 import { useState, useCallback } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -180,9 +181,9 @@ export function ResetPasswordForm({ token }: { token: string }) {
       )}
 
       <div className="pt-2 border-t border-border/30 text-center">
-        <a href="/login" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
+        <Link href="/login" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
           Back to sign in
-        </a>
+        </Link>
       </div>
     </div>
   );

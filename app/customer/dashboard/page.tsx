@@ -28,7 +28,7 @@ export default function CustomerDashboard() {
     { label: 'In Transit', value: stats?.inTransit ?? '-', icon: Plane, color: 'text-blue-400', bg: 'bg-blue-500/10' },
     { label: 'At Origin', value: stats?.atOrigin ?? '-', icon: Package, color: 'text-yellow-400', bg: 'bg-yellow-500/10' },
     { label: 'Customs', value: stats?.customs ?? '-', icon: FileText, color: 'text-orange-400', bg: 'bg-orange-500/10' },
-    { label: 'In Store', value: stats?.inStore ?? '-', icon: Warehouse, color: 'text-purple-400', bg: 'bg-purple-500/10' },
+    { label: 'In Store', value: stats?.inStore ?? '-', icon: Warehouse, color: 'text-rose-400', bg: 'bg-purple-500/10' },
     { label: 'Out for Delivery', value: stats?.outForDelivery ?? '-', icon: Truck, color: 'text-cyan-400', bg: 'bg-cyan-500/10' },
     { label: 'Delivered', value: stats?.delivered ?? '-', icon: CheckCircle, color: 'text-green-400', bg: 'bg-green-500/10' },
   ];
@@ -47,7 +47,7 @@ export default function CustomerDashboard() {
 
       <main className="mx-auto max-w-5xl space-y-6 px-4 py-6">
         <div>
-          <h1 className="text-xl font-bold text-white">Welcome, {customer?.name?.split(' ')[0] || 'Customer'}</h1>
+          <h1 className="text-2xl tracking-tight font-bold text-white">Welcome, {customer?.name?.split(' ')[0] || 'Customer'}</h1>
           <p className="text-sm text-gray-400">Track your shipments and manage your account</p>
         </div>
 
@@ -55,13 +55,13 @@ export default function CustomerDashboard() {
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500" />
             <input value={trackingInput} onChange={e => setTrackingInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && trackingInput) router.push(`/customer/shipments?search=${trackingInput}`); }}
-              placeholder="Search by AWB, HAWB, or tracking number..."
+              onKeyDown={e => { if (e.key === 'Enter' && trackingInput) router.push(`/customer/shipments?search=${encodeURIComponent(trackingInput.trim())}`); }}
+              placeholder="AWB or tracking no."
               className="flex h-10 w-full rounded-lg border border-gray-800 bg-gray-900 pl-9 pr-3 text-sm text-white placeholder-gray-500" />
           </div>
-          <button onClick={() => router.push('/customer/shipments')}
-            className="flex items-center gap-1 rounded-lg bg-purple-600 px-4 text-sm font-medium text-white hover:bg-purple-700">
-            All Shipments <ArrowRight className="h-4 w-4" />
+          <button onClick={() => router.push('/customer/shipments?search='+encodeURIComponent(trackingInput.trim()))}
+            className="flex items-center gap-1 rounded-lg bg-[#d00020] px-4 text-sm font-medium text-white hover:bg-rose-700">
+            {trackingInput.trim()?'Search':'All Shipments'} <ArrowRight className="h-4 w-4" />
           </button>
         </div>
 
@@ -103,7 +103,7 @@ export default function CustomerDashboard() {
                 <span className="font-medium text-white">{stats?.totalInvoiced ?? '-'}</span>
               </div>
               <button onClick={() => router.push('/customer/invoices')}
-                className="mt-2 flex items-center gap-1 text-xs font-medium text-purple-400 hover:text-purple-300">
+                className="mt-2 flex items-center gap-1 text-xs font-medium text-rose-400 hover:text-rose-300">
                 View Invoices <ArrowRight className="h-3 w-3" />
               </button>
             </div>
@@ -116,7 +116,7 @@ export default function CustomerDashboard() {
             </div>
             <p className="mt-3 text-sm text-gray-400">Access your shipment documents, HAWBs, and invoices.</p>
             <button onClick={() => router.push('/customer/documents')}
-              className="mt-3 flex items-center gap-1 text-xs font-medium text-purple-400 hover:text-purple-300">
+              className="mt-3 flex items-center gap-1 text-xs font-medium text-rose-400 hover:text-rose-300">
               View Documents <ArrowRight className="h-3 w-3" />
             </button>
           </div>
@@ -134,7 +134,7 @@ export default function CustomerDashboard() {
               ].map(link => (
                 <button key={link.path} onClick={() => router.push(link.path)}
                   className="flex items-center gap-2 rounded-lg border border-gray-800 px-3 py-2.5 text-sm text-gray-300 hover:border-gray-700 hover:text-white">
-                  <link.icon className="h-4 w-4 text-purple-500" /> {link.label}
+                  <link.icon className="h-4 w-4 text-rose-400" /> {link.label}
                 </button>
               ))}
           </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import { OtpInput } from './OtpInput';
+import { PinBoxes } from './SigningPin';
 import { Label } from './label';
 import { cn } from '@/lib/utils';
 
@@ -27,21 +27,19 @@ export function PinInput({
 }: PinInputProps) {
   return (
     <div className={cn('space-y-2', className)}>
-      {label && (
-        <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">{label}</Label>
-      )}
+      {label && <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">{label}</Label>}
       <div className="flex justify-center">
-        <OtpInput
+        <PinBoxes
+          label={label}
+          autoFocus={false}
           length={length}
           value={value}
           onChange={onChange}
           disabled={disabled}
-          error={error}
+          invalid={error}
         />
       </div>
-      {error && errorMessage && (
-        <p className="text-center text-xs text-red-500">{errorMessage}</p>
-      )}
+      {error && errorMessage && <p className="text-center text-xs text-red-500">{errorMessage}</p>}
     </div>
   );
 }

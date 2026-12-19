@@ -8,8 +8,8 @@ export default function OfflinePage() {
       </div>
       <h1 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">You are offline</h1>
       <p className="max-w-md text-sm text-gray-600 dark:text-gray-300">
-        Previously loaded pages and tracking results are available from this device. Supported workflow actions are saved
-        locally and synced when the connection returns. Payments always require a live connection.
+        Previously opened operations pages and saved tracking results may be available on this device. Supported workflow actions are saved
+        locally and synced when the connection returns. Signatures, delivery confirmations and payments always require a live connection.
       </p>
       <a
         href="/workspace"

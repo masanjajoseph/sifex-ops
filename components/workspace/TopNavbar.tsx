@@ -1,5 +1,6 @@
 "use client";
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -268,19 +269,19 @@ export function TopNavbar() {
                   {session?.user?.email}
                 </p>
               </div>
-              <a
+              <Link onClick={()=>setProfileOpen(false)}
                 href="/workspace/profile"
                 className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
               >
                 <User className="w-4 h-4" /> My settings
-              </a>
-              <a href="/workspace/staff" className="block px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-800">Staff Portal</a>
-              {session?.user?.roles?.some(r => ['ADMIN','SUPER_ADMIN'].includes(r)) && <a
+              </Link>
+              <Link onClick={()=>setProfileOpen(false)} href="/workspace/staff" className="block px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-800">Staff Portal</Link>
+              {session?.user?.roles?.some(r => ['ADMIN','SUPER_ADMIN'].includes(r)) && <Link onClick={()=>setProfileOpen(false)}
                 href="/workspace/settings"
                 className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
               >
                 <Settings className="w-4 h-4" /> System settings
-              </a>}
+              </Link>}
               <div className="border-t border-gray-100 dark:border-gray-800 mt-1 pt-1">
                 <button
                   onClick={async () => {

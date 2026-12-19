@@ -132,6 +132,7 @@ export default function BillingDetailPage() {
       setPinValue('');
       await fetchDetail();
     } catch (error) {
+      setPinValue('');
       setSignError(error instanceof Error ? error.message : 'Failed to process payment');
     } finally {
       setSigning(false);
@@ -167,7 +168,7 @@ export default function BillingDetailPage() {
     }
   };
 
-  if (isLoading) {
+  if (isLoading && !bill) {
     return (
       <div className="space-y-6">
         <div className="h-8 w-48 animate-pulse rounded-lg bg-gray-200" />

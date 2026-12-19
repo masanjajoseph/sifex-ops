@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { cn } from '@/lib/utils';
 import { Menu, X } from 'lucide-react';
 import { useState } from 'react';
@@ -28,7 +29,7 @@ export function MobileBottomNav({ items, className }: MobileBottomNavProps) {
     >
       <div className="flex items-center justify-around">
         {items.map((item) => (
-          <a
+          <Link
             key={item.id}
             href={item.href || '#'}
             onClick={(e) => {
@@ -46,7 +47,7 @@ export function MobileBottomNav({ items, className }: MobileBottomNavProps) {
           >
             <div className="h-6 w-6">{item.icon}</div>
             <span>{item.label}</span>
-          </a>
+          </Link>
         ))}
       </div>
     </nav>

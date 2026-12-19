@@ -51,6 +51,7 @@ const SYSTEM_ROLES: RoleDef[] = [
   { code: "BILLING_OFFICER", name: "Billing Officer", description: "Generate invoices and manage billing", isSystem: true },
   { code: "FINANCE_MANAGER", name: "Finance Manager", description: "Manage financial operations and reports", isSystem: true },
   { code: "RIDER", name: "Rider", description: "Deliver shipments to customers", isSystem: true },
+  { code: "LEAVE_SUPERVISOR", name: "Leave supervisor", description: "Review assigned leave", isSystem: true },
   { code: "HR_MANAGER", name: "HR Manager", description: "Manage human resources and attendance", isSystem: true },
   { code: "PROCUREMENT_OFFICER", name: "Procurement Officer", description: "Handle procurement and vendor management", isSystem: true },
   { code: "IT_OFFICER", name: "IT Officer", description: "Manage system configuration and technical support", isSystem: true },
@@ -122,6 +123,7 @@ const SYSTEM_PERMISSIONS: PermDef[] = [
   { code: "delivery.assign", name: "Assign Delivery", module: PermissionModule.DELIVERY, description: "Can assign deliveries to riders" },
   ...generateCrud("customers", "Customers"),
   ...generateCrud("hr", "HR"),
+  { code: "hr.supervise", name: "Review assigned leave", module: PermissionModule.HR, description: "Review assigned leave" },
   { code: "hr.leave", name: "Decide leave requests", module: PermissionModule.HR, description: "Approve or decline employee leave" },
   ...["review","authorize","sign","pay"].map(action => ({ code: "finance."+action, name: "Staff payments: "+action, module: PermissionModule.FINANCE, description: "Staff payment workflow: "+action })),
   { code: "hr.attendance", name: "Manage Attendance", module: PermissionModule.HR, description: "Can manage employee attendance" },
@@ -177,6 +179,7 @@ interface RolePermMap {
 
 const ROLE_PERMISSIONS: RolePermMap[] = [
   { roleCode: "ACCOUNTANT", permissionCodes: ["finance.sign","finance.pay"] },
+  { roleCode: "LEAVE_SUPERVISOR", permissionCodes: ["hr.supervise"] },
   { roleCode: "HR_MANAGER", permissionCodes: ["hr.view","hr.leave"] },
   { roleCode: "MANAGING_DIRECTOR", permissionCodes: ["finance.authorize"] },
   { roleCode: "RIDER", permissionCodes: ["driver.view", "driver.update"] },

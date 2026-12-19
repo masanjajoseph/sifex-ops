@@ -6,6 +6,7 @@ export const kinds = {
   PAYMENT: 'Other payment',
 };
 export const stages = {
+  SUPERVISOR: 'Supervisor review',
   HR: 'HR review',
   APPROVED: 'Leave approved',
   FINANCE: 'Finance review',
@@ -18,6 +19,7 @@ export const stages = {
 };
 export const labels = {
   SUBMIT: 'Submit request',
+  SUPERVISE: 'Recommend to HR',
   APPROVE: 'Approve leave',
   REVIEW: 'Send for authorization',
   AUTHORIZE: 'Authorize payment',
@@ -26,9 +28,17 @@ export const labels = {
   RECEIVE: 'Confirm receipt',
   REJECT: 'Decline request',
 };
-export const methods = { CASH: 'Cash', MOBILE: 'Mobile money', BANK: 'Bank transfer' };
+export const methods = { CHEQUE: 'Cheque', CASH: 'Cash', MOBILE: 'Mobile money', BANK: 'Bank transfer' };
 export type Action = keyof typeof labels;
-export type Entry = { actor: string; name: string; action: Action; at: string; image: string; note: string };
+export type Entry = {
+  details?: Record<string, string>;
+  actor: string;
+  name: string;
+  action: Action;
+  at: string;
+  image: string;
+  note: string;
+};
 export type RecordView = {
   id: string;
   requester: string;
@@ -50,6 +60,7 @@ export type RecordView = {
 };
 export const financePermissions = ['finance.review', 'finance.authorize', 'finance.sign', 'finance.pay'];
 const rules: Partial<Record<keyof typeof stages, [Action, keyof typeof stages, string]>> = {
+  SUPERVISOR: ['SUPERVISE', 'HR', 'hr.supervise'],
   HR: ['APPROVE', 'APPROVED', 'hr.leave'],
   FINANCE: ['REVIEW', 'EXECUTIVE', 'finance.review'],
   EXECUTIVE: ['AUTHORIZE', 'ACCOUNTANT', 'finance.authorize'],
@@ -71,6 +82,8 @@ export function transition(
     row.history?.some((e) => e.action === 'AUTHORIZE' && e.actor === id)
   )
     return;
+  if (action === 'SUPERVISE' && row.history?.[0]?.details?.supervisorId !== id) return;
+  if (action === 'APPROVE' && row.history?.some((e) => e.action === 'SUPERVISE' && e.actor === id)) return;
   return {
     actions: (action === 'RECEIVE' || action === 'PAY' ? [action] : [action, 'REJECT']) as Action[],
     next,

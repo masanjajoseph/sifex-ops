@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Plus, Search, FileText, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
+import {useRouter} from 'next/navigation';
 import Link from 'next/link';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -42,6 +43,7 @@ const statusVariant = (s: string) => {
 const PAGE_SIZE = 50;
 
 export default function HouseAWBPage() {
+  const router=useRouter();
   const [data, setData] = useState<HouseAWBItem[]>([]);
   const [pagination, setPagination] = useState<PaginationInfo>({ page: 1, limit: PAGE_SIZE, total: 0, totalPages: 0 });
   const [loading, setLoading] = useState(true);
@@ -126,7 +128,7 @@ export default function HouseAWBPage() {
                 <div
                   key={ha.id}
                   className="flex cursor-pointer items-center justify-between px-5 py-3 transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                  onClick={() => window.location.href = `/workspace/house-awb/${ha.id}`}
+                  onClick={() => router.push(`/workspace/house-awb/${ha.id}`)}
                 >
                   <div>
                     <p className="text-sm font-medium text-gray-900 dark:text-white">{ha.houseAWBNumber}</p>

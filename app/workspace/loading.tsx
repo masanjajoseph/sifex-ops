@@ -4,7 +4,7 @@ export default function WorkspaceLoading() {
       <div className="flex items-center justify-between">
         <div>
           <div className="h-8 w-64 animate-pulse rounded-lg bg-gray-200 dark:bg-gray-800" />
-          <div className="mt-2 h-4 w-96 animate-pulse rounded bg-gray-200 dark:bg-gray-800" />
+          <div className="mt-2 h-4 w-64 max-w-full animate-pulse rounded bg-gray-200 dark:bg-gray-800" />
         </div>
       </div>
 

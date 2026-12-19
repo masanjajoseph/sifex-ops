@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { auth } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import { AuthLayout } from '@/components/auth/AuthLayout';
@@ -16,8 +17,8 @@ export default async function LoginPage() {
     <AuthLayout>
       <EnterpriseLoginForm />
       <div className="mt-5 flex justify-center gap-5 text-sm font-medium">
-        <a href="/driver" className="hover:underline">Driver Portal</a>
-        <a href="/customer/login" className="hover:underline">Customer Portal</a>
+        <Link href="/driver" className="hover:underline">Driver Portal</Link>
+        <Link href="/customer/login" className="hover:underline">Customer Portal</Link>
       </div>
     </AuthLayout>
   );

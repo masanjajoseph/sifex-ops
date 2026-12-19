@@ -14,6 +14,23 @@ const date = z
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .refine((d) => Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d);
 const base = { action: z.literal('SUBMIT'), purpose: z.string().trim().min(3).max(1000) };
+const textField = z.string().trim().min(1).max(150);
+const currency = z.string().regex(/^\d{1,10}$/);
+const loanDetails = z.object({
+  appointment: date.refine((d) => d <= localDay()),
+  department: textField,
+  telephone: z.string().regex(/^[+0-9 ()-]{7,24}$/),
+  designation: textField,
+  salary: currency.refine((v) => Number(v) > 0),
+  duration: textField,
+  outstanding: currency,
+  terms: textField,
+});
+const supervisorWhere: Prisma.UserWhereInput = {
+  status: 'ACTIVE',
+  deletedAt: null,
+  userRoles: { some: { role: { rolePermissions: { some: { permission: { code: 'hr.supervise' } } } } } },
+};
 const command = z.intersection(
   z.object({ pin: z.string().regex(/^\d{4}$/) }),
   z.union([
@@ -24,7 +41,7 @@ const command = z.intersection(
       purpose: base.purpose,
       amount: z.number().int().positive().max(2147483647),
       paidOn: date.refine((d) => d <= localDay() && d >= '0001-01-01'),
-      method: z.enum(['CASH', 'BANK', 'MOBILE']),
+      method: z.enum(['CASH', 'BANK', 'MOBILE', 'CHEQUE']),
       reference: z.string().trim().min(3).max(100).toUpperCase(),
     }),
     z.object({
@@ -39,37 +56,82 @@ const command = z.intersection(
       .object({
         ...base,
         kind: z.literal('LEAVE'),
-        category: z.enum(['Annual', 'Sick', 'Parental', 'Compassionate', 'Unpaid', 'Other']),
+        category: z.enum([
+          'Annual',
+          'Sick',
+          'Parental',
+          'Compassionate',
+          'Unpaid',
+          'Time off in lieu',
+          'Other',
+        ]),
+        details: z.object({
+          employeeId: textField,
+          employment: textField,
+          location: textField,
+          hours: z
+            .string()
+            .regex(/^[0-9]{1,4}(\.[0-9]{1,2})?$/)
+            .refine((h) => Number(h) > 0),
+          supervisorId: z.string().uuid(),
+          evidence: z.string().trim().max(150).optional(),
+        }),
         startDay: date,
         endDay: date,
       })
-      .refine((v) => v.startDay <= v.endDay),
+      .refine((v) => {
+        const days = 1 + (Date.parse(v.endDay) - Date.parse(v.startDay)) / 86400000;
+        return (
+          days >= 1 &&
+          Number(v.details.hours) <= days * 8 &&
+          (v.category !== 'Compassionate' || days <= 2) &&
+          (!((v.category === 'Sick' && days >= 2) || v.category === 'Time off in lieu') ||
+            !!v.details.evidence)
+        );
+      }),
     z.object({
       ...base,
       kind: z.literal('LOAN'),
+      details: loanDetails,
       repayment: z.string().trim().min(3).max(300),
       amount: z.number().int().positive().max(2147483647),
     }),
     z.object({
       ...base,
       kind: z.literal('SALARY_ADVANCE'),
+      details: loanDetails,
       repayment: z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/),
       amount: z.number().int().positive().max(2147483647),
     }),
     z.object({
       ...base,
-      kind: z.enum(['PETTY_CASH', 'PAYMENT']),
+      kind: z.literal('PETTY_CASH'),
+      details: z.object({ words: textField }),
+      amount: z.number().int().positive().max(2147483647),
+    }),
+    z.object({
+      ...base,
+      kind: z.literal('PAYMENT'),
       amount: z.number().int().positive().max(2147483647),
     }),
     z.object({
       id: z.string().uuid(),
-      action: z.enum(['APPROVE', 'REVIEW', 'AUTHORIZE', 'SIGN', 'RECEIVE']),
+      action: z.literal('APPROVE'),
+      details: z.object({
+        remarks: textField,
+        before: z.string().regex(/^\d{1,5}(\.\d{1,2})?$/),
+        after: z.string().regex(/^-?\d{1,5}(\.\d{1,2})?$/),
+      }),
+    }),
+    z.object({
+      id: z.string().uuid(),
+      action: z.enum(['SUPERVISE', 'REVIEW', 'AUTHORIZE', 'SIGN', 'RECEIVE']),
     }),
     z.object({ id: z.string().uuid(), action: z.literal('REJECT'), note: z.string().trim().min(3).max(500) }),
     z.object({
       id: z.string().uuid(),
       action: z.literal('PAY'),
-      method: z.enum(['CASH', 'BANK', 'MOBILE']),
+      method: z.enum(['CASH', 'BANK', 'MOBILE', 'CHEQUE']),
       reference: z.string().trim().min(3).max(100).toUpperCase(),
     }),
   ])
@@ -92,6 +154,14 @@ export async function GET(req: Request) {
   const scope = q.get('scope'),
     id = q.get('id');
   const grants = user.permissions || [];
+  if (scope === 'supervisors')
+    return reply(
+      await prisma.user.findMany({
+        where: { ...supervisorWhere, id: { not: user.id } },
+        select: { id: true, firstName: true, lastName: true },
+        orderBy: { firstName: 'asc' },
+      })
+    );
   if (scope === 'expenses') {
     if (!financePermissions.some((p) => grants.includes(p))) return fail('Access denied', 403);
     const canRecord = grants.includes('finance.pay');
@@ -108,6 +178,8 @@ export async function GET(req: Request) {
   }
   let where: Prisma.StaffRequestWhereInput;
   if (scope === 'hr' && grants.some((p) => ['hr.view', 'hr.leave'].includes(p))) where = { kind: 'LEAVE' };
+  else if (scope === 'hr' && grants.includes('hr.supervise'))
+    where = { kind: 'LEAVE', history: { path: ['0', 'details', 'supervisorId'], equals: user.id } };
   else if (scope === 'finance' && financePermissions.some((p) => grants.includes(p)))
     where = { kind: { not: 'LEAVE' } };
   else if (scope === 'staff') where = { owner: user.id };
@@ -163,6 +235,7 @@ export async function POST(req: Request) {
         }
         await tx.staffMfa.update({ where: { userId: id }, data: { pinFailures: 0, pinBlockedUntil: null } });
         const entry = {
+          ...('details' in data ? { details: data.details } : {}),
           actor: id,
           name: actor.firstName + ' ' + actor.lastName,
           action: data.action,
@@ -242,6 +315,15 @@ export async function POST(req: Request) {
             }))
           )
             return fail('These dates overlap an existing leave request.', 409);
+          if (
+            data.kind === 'LEAVE' &&
+            (data.details.supervisorId === id ||
+              !(await tx.user.findFirst({
+                where: { ...supervisorWhere, id: data.details.supervisorId },
+                select: { id: true },
+              })))
+          )
+            return fail('Choose an active leave supervisor.');
           record = await tx.staffRequest.create({
             data: {
               owner: id,
@@ -250,7 +332,12 @@ export async function POST(req: Request) {
               kind: data.kind,
               history: [entry],
               ...(data.kind === 'LEAVE'
-                ? { category: data.category, startDay: data.startDay, endDay: data.endDay, status: 'HR' }
+                ? {
+                    category: data.category,
+                    startDay: data.startDay,
+                    endDay: data.endDay,
+                    status: 'SUPERVISOR',
+                  }
                 : {
                     amount: data.amount,
                     repayment: 'repayment' in data ? data.repayment : null,

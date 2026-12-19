@@ -30,17 +30,21 @@ export default function CustomerShipments() {
   const { customer } = useCustomer();
   const [shipments, setShipments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed,setFailed]=useState(false);
   const [search, setSearch] = useState(searchParams.get('search') || '');
 
   useEffect(() => {
-    setLoading(true);
-    const params = new URLSearchParams();
-    if (search) params.set('search', search);
-    fetch(`/api/customer/shipments?${params}`)
-      .then(r => r.json())
-      .then(d => setShipments(d.data || []))
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    const ctrl=new AbortController();
+    const timer=setTimeout(()=>{
+      setLoading(true);
+      const params=new URLSearchParams({search:search.trim()});
+      fetch('/api/customer/shipments?'+params,{signal:ctrl.signal})
+        .then(r=>{if(!r.ok)throw Error();return r.json()})
+        .then(d=>{setShipments(d.data || []);setFailed(false)})
+        .catch(()=>{if(!ctrl.signal.aborted)setFailed(true)})
+        .finally(()=>{if(!ctrl.signal.aborted)setLoading(false)});
+    },200);
+    return ()=>{clearTimeout(timer);ctrl.abort()};
   }, [search]);
 
   return (
@@ -67,7 +71,8 @@ export default function CustomerShipments() {
             className="flex h-10 w-full rounded-lg border border-gray-800 bg-gray-900 pl-9 pr-3 text-sm text-white placeholder-gray-500" />
         </div>
 
-        {loading ? (
+        {failed && <p role="status" className="text-amber-300">Could not refresh shipments. Showing previous results.</p>}
+        {loading && !shipments.length ? (
           <div className="space-y-3">
             {Array.from({ length: 5 }).map((_, i) => <div key={i} className="h-20 animate-pulse rounded-xl bg-gray-900" />)}
           </div>

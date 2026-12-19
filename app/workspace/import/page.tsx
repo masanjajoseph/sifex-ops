@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   PackageOpen, RefreshCw, Truck, CheckCircle, AlertTriangle,
@@ -87,6 +87,7 @@ export default function ImportPage() {
   const router = useRouter();
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [data, setData] = useState<ImportItem[]>([]);
+  const [notice,setNotice]=useState('');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'pipeline' | 'list'>('list');
@@ -105,20 +106,27 @@ export default function ImportPage() {
   const [verifyError, setVerifyError] = useState('');
   const [verifyProgress, setVerifyProgress] = useState('');
 
+  const latest=useRef(0);
   const fetchData = useCallback(async (silent = false) => {
+    const call=++latest.current;
     if (!silent) setLoading(true);
     try {
       const params = new URLSearchParams({ limit: '100', scope: 'import' });
       if (selectedStatus) params.set('status', selectedStatus);
       if (search) params.set('search', search);
       const dataRes = await fetch(`/api/master-awbs?${params}`, { cache: 'no-store' });
-      if (dataRes.ok) { const j = await dataRes.json(); setData(j.data || []); }
-    } catch {} finally {
-      if (!silent) setLoading(false);
+      if(!dataRes.ok)throw Error();
+      const j=await dataRes.json();
+      if(call===latest.current){
+        setData(j.data||[]);
+        if(dataRes.headers.has('X-Sifex-Offline'))setNotice('Offline · showing saved shipments');
+      }
+    } catch {if(call===latest.current&&!silent)setNotice('Could not refresh shipments. Check your connection.')} finally {
+      if (call===latest.current) setLoading(false);
     }
   }, [search, selectedStatus]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => {const timer=setTimeout(()=>void fetchData(),200);return ()=>clearTimeout(timer)}, [fetchData]);
 
   // Refresh counters when the operator returns to the tab.
   useEffect(() => {
@@ -141,9 +149,10 @@ export default function ImportPage() {
     try {
       const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId, action });
       if (!result.ok) {
-        window.alert(result.error || 'Action could not be completed');
+        setNotice(result.error || 'Action could not be completed');
         return;
       }
+      setNotice(result.queued?'Saved offline for sync':'Shipment updated');
       if (!result.queued) {
         const nextStatus = result.data?.newStatus || result.data?.status;
         const nextStage = result.data?.newWorkflowStage || result.data?.workflowStage;
@@ -153,7 +162,7 @@ export default function ImportPage() {
         void fetchData(true);
       }
     } catch {
-      window.alert('Action could not be completed');
+      setNotice('Action could not be completed');
     } finally {
       setActionLoading(prev => ({ ...prev, [entityId]: null }));
     }
@@ -174,14 +183,14 @@ export default function ImportPage() {
         },
       });
       if (!result.ok) {
-        window.alert(result.error || 'Report could not be submitted');
+        setNotice(result.error || 'Report could not be submitted');
         return;
       }
       setReportEntity(null);
       setReportDescription('');
       setReportPieces('');
       if (!result.queued) void fetchData(true);
-    } catch {} finally {
+    } catch {setNotice('Report could not be submitted')} finally {
       setReportSaving(false);
     }
   };
@@ -506,6 +515,7 @@ export default function ImportPage() {
 
   return (
     <div className="space-y-6">
+      {notice&&<button role="status" onClick={()=>setNotice('')} className="fixed top-20 left-1/2 z-[120] w-[min(90vw,420px)] -translate-x-1/2 rounded-2xl bg-[#19132e] px-5 py-4 text-sm text-white shadow-xl">{notice} · Dismiss</button>}
       <PageHeader
         title="Import Operations"
         description="Handle import clearance, processing, and inbound logistics"
@@ -514,18 +524,18 @@ export default function ImportPage() {
           <div className="flex items-center gap-2">
             <div className="flex rounded-lg border border-gray-200 dark:border-gray-700">
               <button onClick={() => setViewMode('pipeline')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-l-lg ${viewMode === 'pipeline' ? 'bg-blue-600 text-white' : 'text-gray-500'}`}>Pipeline</button>
+                className={`px-3 py-1.5 text-xs font-medium rounded-l-lg ${viewMode === 'pipeline' ? 'bg-[#19132e] text-white' : 'text-gray-500'}`}>Pipeline</button>
               <button onClick={() => setViewMode('list')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-r-lg ${viewMode === 'list' ? 'bg-blue-600 text-white' : 'text-gray-500'}`}>List</button>
+                className={`px-3 py-1.5 text-xs font-medium rounded-r-lg ${viewMode === 'list' ? 'bg-[#19132e] text-white' : 'text-gray-500'}`}>List</button>
             </div>
-            <Button variant="outline" size="sm" onClick={() => void fetchData(false)}>
+            <Button variant="outline" size="sm" disabled={loading} onClick={() => void fetchData(false)}>
               <RefreshCw className="mr-1 h-4 w-4" /> Refresh
             </Button>
           </div>
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <StatCard label="Pre-Arrival" value={stageCounts.preArrival} icon={<Plane className="h-5 w-5" />} />
         <StatCard label="Arrived" value={stageCounts.arrived} icon={<Truck className="h-5 w-5" />} />
         <StatCard label="Under Clearance" value={stageCounts.clearance} icon={<FileCheck className="h-5 w-5" />} />
@@ -534,7 +544,7 @@ export default function ImportPage() {
         <StatCard label="Delivery" value={stageCounts.delivery} icon={<Truck className="h-5 w-5" />} />
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <Input value={search} onChange={e => { setSearch(e.target.value); setSelectedStatus(null); }}
@@ -557,7 +567,7 @@ export default function ImportPage() {
         </select>
       </div>
 
-      {loading ? (
+      {loading && !data.length ? (
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <Skeleton key={i} className="h-16 w-full" />
@@ -568,7 +578,7 @@ export default function ImportPage() {
           {pipelineData.map(col => {
             const Icon = col.icon;
             return (
-              <div key={col.key} className="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
+              <div key={col.key} className="rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
                 <div className={`flex items-center justify-between rounded-t-xl px-3 py-2 ${col.bg}`}>
                   <div className="flex items-center gap-2">
                     <Icon className={`h-4 w-4 ${col.color}`} />
@@ -620,15 +630,15 @@ export default function ImportPage() {
           description={search || selectedStatus ? 'No shipments match your filters.' : 'Import shipments will appear once flights arrive at destination stations.'}
         />
       ) : (
-        <div className="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
+        <div className="rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="divide-y divide-gray-100 dark:divide-gray-800">
             {data.map((i) => (
               <div key={i.id}>
                 <div
-                  className="flex cursor-pointer items-center justify-between px-5 py-3 transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                  className="flex cursor-pointer flex-col items-start gap-3 p-4 md:flex-row md:items-center md:justify-between transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
                   onClick={() => router.push(`/workspace/import/${i.id}`)}
                 >
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 max-w-full">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium text-gray-900 dark:text-white">{i.awbNumber}</p>
                       {i.workflowStatus === 'EXCEPTION' && (
@@ -645,7 +655,7 @@ export default function ImportPage() {
                     <StatusBadge status={statusVariant(i.workflowStatus)} label={i.workflowStatus.replace(/_/g, ' ')} />
                   </div>
                 </div>
-                <div className="flex items-center gap-2 border-b border-gray-100 bg-gray-50/50 px-5 py-1.5 dark:border-gray-800 dark:bg-gray-800/30">
+                <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-gray-50/50 px-4 py-3 dark:border-gray-800 dark:bg-gray-800/30">
                   {getStatusActions(i)}
                 </div>
               </div>

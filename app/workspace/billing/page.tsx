@@ -3,7 +3,7 @@ import { useSession } from 'next-auth/react';
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Receipt, RefreshCw, DollarSign, FileText, CheckCircle, Printer, Mail, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Receipt, RefreshCw, DollarSign, FileText, CheckCircle, Printer, Mail, Loader2, CheckCircle2 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { StatCard } from '@/components/ui/StatCard';
@@ -84,12 +84,14 @@ export default function BillingPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [payRecord, setPayRecord] = useState<BillingRecord | null>(null);
   const [payMethod, setPayMethod] = useState('CASH');
+  const [pinStep,setPinStep]=useState(false);
+  const [loadError,setLoadError]=useState('');
   const [payPin, setPayPin] = useState('');
   const [paySaving, setPaySaving] = useState(false);
   const [payError, setPayError] = useState('');
 
   const fetchRecords = useCallback(async () => {
-    setIsLoading(true);
+    setIsLoading(true);setLoadError('');
     try {
       const params = new URLSearchParams({ limit: '50' });
       if (statusFilter !== 'all') params.set('status', statusFilter === 'WAITING_PAYMENT' ? 'WAITING_PAYMENT,UNPAID,INVOICED,PARTIAL_PAID' : statusFilter);
@@ -97,9 +99,10 @@ export default function BillingPage() {
         fetch(`/api/billing?${params}`),
         fetch('/api/dashboard/billing'),
       ]);
+      if (!recordsRes.ok) throw Error();
       if (recordsRes.ok) { const j = await recordsRes.json(); setRecords(j.data || []); }
       if (statsRes.ok) { const j = await statsRes.json(); if (j.success) setStats(j.data); }
-    } catch { setRecords([]); } finally { setIsLoading(false); }
+    } catch { setLoadError('Could not refresh invoices. Check your connection.'); } finally { setIsLoading(false); }
   }, [statusFilter]);
 
   useEffect(() => { fetchRecords(); }, [fetchRecords]);
@@ -110,11 +113,13 @@ export default function BillingPage() {
     setPayError('');
     try {
       await receivePayment(payRecord.id, payMethod, payPin);
+      setRecords(rows=>rows.map(row=>row.id===payRecord.id?{...row,status:'PAID',paidAmount:row.totalAmount,remainingAmount:0,payments:[{paymentMethod:payMethod}]}:row));
       setPayRecord(null);
       setPayPin('');
       setPayMethod('CASH');
       await fetchRecords();
     } catch (error) {
+      setPayPin('');
       setPayError(error instanceof Error ? error.message : 'Transaction failed');
     } finally {
       setPaySaving(false);
@@ -133,7 +138,7 @@ export default function BillingPage() {
           </Button>
         }
       />
-      <div className="grid gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         <StatCard label="Waiting Payment" value={stats.waitingPayment} icon={<FileText className="h-5 w-5" />} />
         <StatCard label="Paid Today" value={stats.paidToday} icon={<CheckCircle className="h-5 w-5" />} />
         <StatCard label="Outstanding" value={`$${stats.totalOutstanding.toLocaleString()}`} icon={<DollarSign className="h-5 w-5" />} />
@@ -167,7 +172,8 @@ export default function BillingPage() {
         }]}
         onClearAll={() => setStatusFilter('all')}
       />
-      {isLoading ? (
+      {loadError && <p role="alert" className="text-sm text-red-600">{loadError}</p>}
+      {isLoading && !records.length ? (
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="h-16 animate-pulse rounded-lg bg-gray-100 dark:bg-gray-800" />
@@ -222,7 +228,7 @@ export default function BillingPage() {
                 </div>
                 <div className="col-span-2 flex flex-wrap items-center justify-end gap-1 xl:col-span-1" onClick={e => e.stopPropagation()}>
                   {mayPay && canReceivePayment(r) && (
-                    <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => { setPayRecord(r); setPayMethod('CASH'); setPayPin(''); setPayError(''); }}>
+                    <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => { setPinStep(false); setPayRecord(r); setPayMethod('CASH'); setPayPin(''); setPayError(''); }}>
                       <DollarSign className="mr-1 h-3 w-3" /> Receive Payment
                     </Button>
                   )}
@@ -252,15 +258,15 @@ export default function BillingPage() {
           <div className="space-y-4">
             <div>
               <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Payment Method</label>
-              <select value={payMethod} onChange={e => setPayMethod(e.target.value)}
+              <select disabled={pinStep} value={payMethod} onChange={e => setPayMethod(e.target.value)}
                 className="flex h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white">
                 <option value="CASH">Cash</option>
                 <option value="BANK">Bank Transfer</option>
                 <option value="LIPA_NAMBA">Lipa Namba</option>
               </select>
             </div>
-            <PaymentPin value={payPin} onChange={setPayPin} error={payError} disabled={paySaving} />
-            <Button className="w-full bg-[#d00020] text-white hover:bg-[#d00020]/90" onClick={handleReceivePayment} disabled={paySaving || payPin.length < 4}>
+            {pinStep ? <PaymentPin value={payPin} onChange={setPayPin} error={payError} disabled={paySaving} /> : <Button className="w-full" onClick={()=>setPinStep(true)}>Continue to PIN</Button>}
+            <Button className="w-full bg-[#d00020] text-white hover:bg-[#d00020]/90" onClick={handleReceivePayment} hidden={!pinStep} disabled={paySaving || payPin.length < 4}>
               {paySaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
               {paySaving ? 'Processing...' : 'Confirm Payment'}
             </Button>
@@ -278,18 +284,18 @@ export default function BillingPage() {
             <div className="space-y-4">
               <div>
                 <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Payment Method</label>
-                <select value={payMethod} onChange={e => setPayMethod(e.target.value)}
+                <select disabled={pinStep} value={payMethod} onChange={e => setPayMethod(e.target.value)}
                   className="flex h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white">
                   <option value="CASH">Cash</option>
                   <option value="BANK">Bank Transfer</option>
                   <option value="LIPA_NAMBA">Lipa Namba</option>
                 </select>
               </div>
-              <PaymentPin value={payPin} onChange={setPayPin} error={payError} disabled={paySaving} />
-              {payError && <p className="flex items-center gap-1 text-xs text-red-500"><AlertCircle className="h-3 w-3" /> {payError}</p>}
+              {pinStep ? <PaymentPin value={payPin} onChange={setPayPin} error={payError} disabled={paySaving} /> : <Button className="w-full" onClick={()=>setPinStep(true)}>Continue to PIN</Button>}
+
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="outline" size="sm" onClick={() => { setPayRecord(null); setPayPin(''); setPayError(''); }}>Cancel</Button>
-                <Button size="sm" className="bg-[#d00020] text-white hover:bg-[#d00020]/90" onClick={handleReceivePayment} disabled={paySaving || payPin.length < 4}>
+                <Button size="sm" className="bg-[#d00020] text-white hover:bg-[#d00020]/90" onClick={handleReceivePayment} hidden={!pinStep} disabled={paySaving || payPin.length < 4}>
                   {paySaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
                   {paySaving ? 'Processing...' : 'Confirm Payment'}
                 </Button>

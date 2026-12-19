@@ -104,6 +104,7 @@ export default function ImportOperationsCenter() {
   const params = useParams();
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [data, setData] = useState<any>(null);
+  const [notice,setNotice]=useState('');
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -126,15 +127,16 @@ export default function ImportOperationsCenter() {
     try {
       const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId: String(params.id), action });
       if (result.ok) {
+        setNotice(result.queued?'Saved offline for sync':'Shipment updated');
         if (!result.queued) await fetchShipment();
       } else {
-        alert(result.error || 'Action failed');
+        setNotice(result.error || 'Action failed');
       }
-    } catch { alert('Network error'); }
+    } catch { setNotice('Network error'); }
     finally { setActionLoading(null); setConfirmAction(null); }
   };
 
-  if (loading) {
+  if (loading && !data) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-12 w-full" />
@@ -412,6 +414,7 @@ export default function ImportOperationsCenter() {
 
   return (
     <div className="space-y-4">
+      {notice&&<button role="status" onClick={()=>setNotice('')} className="fixed top-20 left-1/2 z-[120] w-[min(90vw,420px)] -translate-x-1/2 rounded-2xl bg-[#19132e] px-5 py-4 text-sm text-white shadow-xl">{notice} · Dismiss</button>}
       <PageHeader
         title={`Import — ${data.awbNumber}`}
         description={`${data.trackingNumber || ''} · ${data.awbPieces} pcs · ${data.awbWeight} kg`}

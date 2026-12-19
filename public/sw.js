@@ -1,8 +1,6 @@
-const SHELL_CACHE = "sifex-v2-shell-5";
-const DATA_CACHE = "sifex-v2-data-3";
+const SHELL_CACHE = "sifex-v2-shell-6";
+const DATA_CACHE = "sifex-v2-data-4";
 const SHELL_ASSETS = [
-  "/offline",
-  "/login",
   "/logo.png",
   "/manifest.webmanifest",
   "/pwa/icon-192.png",
@@ -15,15 +13,13 @@ const CACHEABLE_API_PREFIXES = [
   "/api/workflow-progress",
   "/api/master-awbs",
   "/api/house-awbs",
-  "/api/billing",
+  "/api/airlines",
+  "/api/awb-types",
   "/api/deliveries",
-  "/api/customers",
-  "/api/dashboard",
-  "/api/notifications",
+  "/api/dashboard/export",
+  "/api/dashboard/import",
   "/api/stations",
-  "/api/search",
 ];
-
 async function precacheOfflinePage(cache) {
   try {
     const response = await fetch("/offline", { cache: "reload" });
@@ -71,7 +67,7 @@ self.addEventListener("activate", (event) => {
 });
 
 function isCacheableApi(pathname) {
-  if (!CACHEABLE_API_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return false;
+  if (!CACHEABLE_API_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + "/"))) return false;
   return true;
 }
 
@@ -179,6 +175,12 @@ self.addEventListener("fetch", (event) => {
     } else {
       event.respondWith(fetch(request).catch(() => offlineApiResponse()));
     }
+    return;
+  }
+
+  // Personal, financial and customer pages must never be restored from a device cache.
+  if (request.mode === "navigate" && !/^\/workspace(?:$|\/(?:import|export|master-awb|house-awb|tracking|warehouse)(?:\/|$))/.test(url.pathname)) {
+    event.respondWith(fetch(request).catch(async () => (await caches.match("/offline")) || new Response("Offline", {status:503})));
     return;
   }
 
