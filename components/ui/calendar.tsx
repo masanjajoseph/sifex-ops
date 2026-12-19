@@ -6,60 +6,33 @@ import { cn } from '@/lib/utils';
 
 export type CalendarProps = React.ComponentProps<typeof DayPicker>;
 
-function Calendar({
-  className,
-  classNames,
-  showOutsideDays = true,
-  ...props
-}: CalendarProps) {
+function Calendar({ className, classNames, showOutsideDays = true, ...props }: CalendarProps) {
+  const arrow =
+    'pointer-events-auto grid size-9 place-items-center rounded-full hover:bg-accent disabled:opacity-30';
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
-      className={cn('p-3', className)}
+      weekStartsOn={1}
+      className={cn('relative w-full p-2 text-sm', className)}
       classNames={{
-        root: 'space-y-4',
-        months: 'flex flex-col sm:flex-row gap-4',
-        month: 'space-y-4',
-        month_caption: 'flex justify-center pt-1 relative items-center',
-        caption_label: 'text-sm font-medium text-foreground',
-        nav: 'flex items-center gap-1',
-        button_previous: cn(
-          'inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors',
-          'h-7 w-7 bg-transparent p-0 hover:bg-accent hover:text-accent-foreground',
-          'opacity-50 hover:opacity-100',
-          'absolute left-1'
-        ),
-        button_next: cn(
-          'inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors',
-          'h-7 w-7 bg-transparent p-0 hover:bg-accent hover:text-accent-foreground',
-          'opacity-50 hover:opacity-100',
-          'absolute right-1'
-        ),
-        month_grid: 'w-full border-collapse space-y-1',
-        weekdays: 'flex',
-        weekday: 'text-muted-foreground rounded-md w-8 font-normal text-[0.8rem]',
-        weeks: 'flex w-full mt-2',
-        week: 'flex w-full mt-2',
-        day: cn(
-          'inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors',
-          'h-8 w-8 p-0 aria-selected:opacity-100',
-          'hover:bg-accent hover:text-accent-foreground',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
-        ),
-        day_button: cn(
-          'inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors',
-          'h-8 w-8 p-0',
-          'hover:bg-accent hover:text-accent-foreground'
-        ),
-        selected:
-          'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground focus:bg-primary focus:text-primary-foreground',
-        today: 'bg-accent text-accent-foreground',
-        outside:
-          'text-muted-foreground aria-selected:bg-accent/50 aria-selected:text-muted-foreground',
-        disabled: 'text-muted-foreground opacity-50',
+        months: 'relative',
+        month: 'w-full',
+        month_caption: 'flex h-10 items-center justify-center',
+        caption_label: 'font-bold tracking-tight',
+        nav: 'pointer-events-none absolute inset-x-0 top-0 flex h-10 items-center justify-between',
+        button_previous: arrow,
+        button_next: arrow,
+        chevron: 'size-4 fill-current',
+        month_grid: 'w-full table-fixed border-collapse',
+        weekday: 'h-7 text-xs font-medium text-muted-foreground',
+        day: 'p-0.5 text-center',
+        day_button:
+          'mx-auto grid aspect-square w-full max-w-10 place-items-center rounded-full hover:bg-accent focus-visible:outline-2 focus-visible:outline-[#d00020] disabled:cursor-not-allowed',
+        selected: '[&>button]:bg-[#d00020] [&>button]:text-white [&>button]:font-bold',
+        today: '[&>button]:ring-1 [&>button]:ring-rose-500',
+        outside: 'text-muted-foreground',
+        disabled: 'opacity-30',
         hidden: 'invisible',
-        range_middle:
-          'aria-selected:bg-accent aria-selected:text-accent-foreground',
         ...classNames,
       }}
       {...props}
@@ -67,5 +40,4 @@ function Calendar({
   );
 }
 Calendar.displayName = 'Calendar';
-
 export { Calendar };

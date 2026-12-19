@@ -1,3 +1,4 @@
+import { hawbDateError } from "@/lib/hawb-dates";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
@@ -86,6 +87,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   const body = await req.json();
+  const dateError = hawbDateError(body ?? {});
+  if (dateError) return apiError(new Error(dateError), 400);
   if (!Object.values(ShipmentType).includes(body?.shipmentType)) {
     return apiError(new Error("Select an active AWB Type."), 400);
   }
@@ -108,6 +111,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   const houseAWB = await prisma.houseAWB.create({
     data: {
       createdById: session.user.id,
+      receivedAt: new Date(body.dateReceived),
+      expectedArrivalDate: new Date(body.expectedArrivalDate),
       masterAWBId: body.masterAWBId || null,
       houseAWBNumber,
       orderNumber: body.orderNumber || null,

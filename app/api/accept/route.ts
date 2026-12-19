@@ -1,3 +1,4 @@
+import { hawbDateError } from "@/lib/hawb-dates";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
@@ -25,6 +26,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   const data = parsed.data;
+  const dateError = hawbDateError(data);
+  if (dateError) return apiError(new Error(dateError), 400);
   if (!await prisma.aWBType.findFirst({ where: { code: data.shipmentType, isActive: true, deletedAt: null } })) {
     return apiError(new Error("Select an active AWB Type."), 400);
   }
@@ -141,7 +144,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
         warehouseStatus: WarehouseStatus.RECEIVED,
         billingStatus: BillingStatus.NOT_BILLED,
         description: data.description,
-        receivedAt: new Date(),
+        receivedAt: new Date(data.dateReceived),
+        expectedArrivalDate: new Date(data.expectedArrivalDate),
       },
     });
 

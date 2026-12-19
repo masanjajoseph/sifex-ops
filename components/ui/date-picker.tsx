@@ -1,8 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { format } from 'date-fns';
-import { Calendar as CalendarIcon } from 'lucide-react';
+import { format, parseISO, isValid } from 'date-fns';
+import { CalendarDays, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
@@ -14,6 +14,8 @@ interface DatePickerProps {
   placeholder?: string;
   className?: string;
   disabled?: boolean;
+  min?: string;
+  required?: boolean;
 }
 
 export function DatePicker({
@@ -22,40 +24,74 @@ export function DatePicker({
   placeholder = 'Pick a date',
   className,
   disabled = false,
+  min,
+  required = false,
 }: DatePickerProps) {
-  const date = value ? new Date(value + 'T00:00:00') : undefined;
-
+  const [open, setOpen] = React.useState(false);
+  const date = value && isValid(parseISO(value)) ? parseISO(value) : undefined;
+  const earliest = min && isValid(parseISO(min)) ? parseISO(min) : undefined;
+  const invalid = !!(date && earliest && date < earliest);
+  function select(day?: Date) {
+    if (!day || (earliest && day < earliest)) return;
+    onChange(format(day, 'yyyy-MM-dd'));
+    setOpen(false);
+  }
   return (
-    <Popover>
-      <PopoverTrigger asChild disabled={disabled}>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <Button
+          type="button"
+          disabled={disabled}
           variant="outline"
           size="sm"
+          aria-label={
+            placeholder + (required ? ' (required)' : '') + (date ? ', ' + format(date, 'dd MMM yyyy') : '')
+          }
+          aria-invalid={invalid}
           className={cn(
-            'h-8 w-full justify-start text-left font-normal text-sm',
+            'h-11 w-full justify-start rounded-xl px-3 text-left text-sm font-medium',
             !date && 'text-muted-foreground',
+            invalid && 'border-red-600',
             className
           )}
         >
-          <CalendarIcon className="mr-2 h-3.5 w-3.5 shrink-0" />
-          {date ? format(date, 'PPP') : <span>{placeholder}</span>}
+          <CalendarDays className="shrink-0 text-[#d00020]" />
+          {date ? format(date, 'dd MMM yyyy') : placeholder}
+          <ChevronDown className="ml-auto opacity-50" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-auto p-0 max-md:max-h-[60vh] max-md:overflow-y-auto"
+        aria-label={placeholder}
+        className="w-[min(19rem,calc(100vw-1.5rem))] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-contain rounded-2xl p-0 shadow-xl"
         align="start"
         side="bottom"
-        collisionPadding={16}
+        collisionPadding={12}
       >
         <Calendar
           mode="single"
-          selected={date}
-          onSelect={(selectedDate) => {
-            if (selectedDate) {
-              onChange(format(selectedDate, 'yyyy-MM-dd'));
-            }
-          }}
+          required
+          autoFocus
+          selected={invalid ? undefined : date}
+          defaultMonth={invalid ? earliest : (date ?? earliest)}
+          startMonth={earliest}
+          disabled={earliest ? { before: earliest } : undefined}
+          onSelect={select}
         />
+        <div className="flex justify-between border-t px-2 py-1">
+          <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="text-[#d00020] dark:text-rose-400"
+            disabled={!!min && format(new Date(), 'yyyy-MM-dd') < min}
+            onClick={() => select(new Date())}
+          >
+            Today
+          </Button>
+        </div>
       </PopoverContent>
     </Popover>
   );

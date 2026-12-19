@@ -9,6 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 import tz.co.sifex.api.security.AuthenticatedUser;
 
 import java.util.*;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 
 @RestController
 @RequestMapping("/api/v2/house-awbs")
@@ -64,6 +66,8 @@ public class HouseAwbController {
         }
         List<Map<String, Object>> items = jdbc.queryForList("""
                 select h.id::text as id, h.master_awb_id::text as "masterAWBId", h.house_awb_number as "houseAWBNumber", h.tracking_number as "trackingNumber",
+                       to_char(h.received_at, 'YYYY-MM-DD') as "receivedAt",
+                       to_char(h.expected_arrival_date, 'YYYY-MM-DD') as "expectedArrivalDate",
                        h.order_number as "orderNumber", h.shipper_id::text as "shipperId", h.receiver_id::text as "receiverId",
                        h.description, h.pieces, h.weight, h.volume, h.chargeable_weight as "chargeableWeight", h.volume_weight as "volumeWeight",
                        h.length, h.width, h.height, h.freight, h.freight_rate as "freightRate", h.insurance, h.currency,
@@ -106,6 +110,17 @@ public class HouseAwbController {
                     """, new MapSqlParameterSource("code", shipmentType), Boolean.class))) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Select an active AWB Type."));
         }
+        LocalDate received;
+        LocalDate expected;
+        try {
+            received = LocalDate.parse(String.valueOf(body.get("dateReceived")));
+            expected = LocalDate.parse(String.valueOf(body.get("expectedArrivalDate")));
+        } catch (DateTimeParseException invalid) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Select both Date Received and Expected Arrival Date."));
+        }
+        if (received.getYear() < 1 || expected.getYear() > 9999 || expected.isBefore(received)) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Expected arrival cannot be before receipt."));
+        }
         Map<String, Object> prefixes = getPrefixes();
         String houseAWBNumber = asString(body.get("houseAWBNumber"));
         if (houseAWBNumber == null) houseAWBNumber = nextHawbNumber(String.valueOf(prefixes.get("hawbPrefix")));
@@ -118,15 +133,16 @@ public class HouseAwbController {
         String id = UUID.randomUUID().toString();
         String masterAWBId = asString(body.get("masterAWBId"));
         jdbc.update("""
-                insert into house_awbs (id, master_awb_id, house_awb_number, tracking_number, order_number, shipper_id, receiver_id, description,
+                insert into house_awbs (received_at, expected_arrival_date, id, master_awb_id, house_awb_number, tracking_number, order_number, shipper_id, receiver_id, description,
                   pieces, weight, volume, chargeable_weight, volume_weight, length, width, height, freight, freight_rate, insurance,
                   currency, customs_value, payment_mode, shipment_type, hs_code, origin_country, destination_country,
                   cargo_status, workflow_stage, workflow_status, warehouse_status, billing_status, created_by_id, created_at, updated_at)
-                values (:id::uuid,:mawb::uuid,:hawb,:trk,:order,:shipper::uuid,:receiver::uuid,:desc,
+                values (:received,:expected,:id::uuid,:mawb::uuid,:hawb,:trk,:order,:shipper::uuid,:receiver::uuid,:desc,
                   :pieces,:weight,:volume,:chargeable,:volWeight,:length,:width,:height,:freight,:freightRate,:insurance,
                   :currency,:customsValue,cast(:paymentMode as "PaymentMode"),cast(:shipmentType as "ShipmentType"),:hs,:originCountry,:destCountry,
                   cast('INITIATED' as "CargoStatus"),cast('EXPORT' as "WorkflowStage"),'DRAFT',cast('RECEIVED' as "WarehouseStatus"),cast('NOT_BILLED' as "BillingStatus"),:createdBy::uuid,now(),now())
                 """, new MapSqlParameterSource()
+                .addValue("received", received).addValue("expected", expected)
                 .addValue("id", id).addValue("mawb", masterAWBId).addValue("hawb", houseAWBNumber).addValue("trk", trackingNumber).addValue("order", asString(body.get("orderNumber")))
                 .addValue("shipper", asString(body.get("shipperId"))).addValue("receiver", asString(body.get("receiverId"))).addValue("desc", asString(body.get("description")))
                 .addValue("pieces", asInt(body.get("pieces"))).addValue("weight", asDouble(body.get("weight"))).addValue("volume", asDouble(body.get("volume")))
@@ -385,6 +401,8 @@ public class HouseAwbController {
         Integer total = jdbc.queryForObject("select count(*) " + base, params, Integer.class);
         List<Map<String, Object>> items = jdbc.queryForList("""
                 select h.id::text as id, h.master_awb_id::text as "masterAWBId", h.house_awb_number as "houseAWBNumber", h.tracking_number as "trackingNumber",
+                       to_char(h.received_at, 'YYYY-MM-DD') as "receivedAt",
+                       to_char(h.expected_arrival_date, 'YYYY-MM-DD') as "expectedArrivalDate",
                        h.order_number as "orderNumber", h.shipper_id::text as "shipperId", h.receiver_id::text as "receiverId",
                        h.description, h.pieces, h.weight, h.volume, h.chargeable_weight as "chargeableWeight", h.volume_weight as "volumeWeight",
                        h.length, h.width, h.height, h.freight, h.freight_rate as "freightRate", h.insurance, h.currency,

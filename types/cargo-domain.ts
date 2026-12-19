@@ -543,7 +543,8 @@ export const AcceptShipmentSchema = z.object({
   destinationCountry: z.string().min(1),
   description: z.string().optional(),
   orderNumber: z.string().optional(),
-  expectedArrivalDate: z.string().datetime().optional(),
+  dateReceived: z.string(),
+  expectedArrivalDate: z.string(),
 });
 
 export const TrackingEventCreateSchema = z.object({

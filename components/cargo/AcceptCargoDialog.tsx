@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Plus, X, Calculator, Package, DollarSign, Plane, ChevronDown, ChevronRight, Ship, UserSquare2 } from 'lucide-react';
 
+import { hawbDateError } from '@/lib/hawb-dates';
 import { DatePicker } from '@/components/ui/date-picker';
 import { cn } from '@/lib/utils';
 
@@ -300,7 +301,7 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
     awbTypes.some(t => t.code === h.awbType) && h.awbType === hawbs[0].awbType);
   const canProceed = () => {
     if (step === 0) return mawb.originStation && mawb.destinationStation && mawb.flightNumber;
-    if (!validTypes) return false;
+    if (!validTypes || hawbs.some(h=>hawbDateError(h))) return false;
     if (step === 1) {
       return hawbs.every((h) =>
         h.sender.name && h.receiver.name && h.description &&
@@ -333,6 +334,8 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
   );
 
   const handleSubmit = async () => {
+    const dateError=hawbs.map(hawbDateError).find(Boolean);
+    if(dateError)return setError(dateError);
     if (!validTypes) return setError('Select the same active AWB Type for every House AWB.');
     setSubmitting(true);
     setError('');
@@ -426,6 +429,8 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
             insurance: hawb.insurance,
             orderNumber: hawb.orderNumber || undefined,
             shipmentType: hawb.awbType,
+            dateReceived: hawb.dateReceived,
+            expectedArrivalDate: hawb.expectedArrivalDate,
           }),
         });
         if (!hawbRes.ok) throw new Error('Failed to create House AWB');
@@ -690,20 +695,21 @@ export function AcceptCargoDialog({ trigger, onSuccess }: AcceptCargoDialogProps
                             </select>
                           </div>
                           <div className="space-y-1">
-                            <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Date Received</Label>
+                            <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Date Received <span className="text-[#d00020]">*</span></Label>
                             <DatePicker
-                              value={hawb.dateReceived}
+                              required value={hawb.dateReceived}
                               onChange={(v) => updateHawb(hawb.id, 'dateReceived', v)}
                               placeholder="Select date received"
                             />
                           </div>
                           <div className="space-y-1">
-                            <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Expected Arrival Date</Label>
+                            <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Expected Arrival Date <span className="text-[#d00020]">*</span></Label>
                             <DatePicker
-                              value={hawb.expectedArrivalDate}
+                              required min={hawb.dateReceived} value={hawb.expectedArrivalDate}
                               onChange={(v) => updateHawb(hawb.id, 'expectedArrivalDate', v)}
                               placeholder="Select expected arrival"
                             />
+                        {hawb.dateReceived && hawb.expectedArrivalDate && hawbDateError(hawb) && <p role="alert" className="text-xs text-red-600">{hawbDateError(hawb)}</p>}
                           </div>
                         </div>
 

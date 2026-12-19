@@ -69,14 +69,25 @@ class HouseAwbTypeTest {
                 values ('HKG_HONGKONG','HKG','HKG',true,now())
                 on conflict (code) do update set is_active=true, deleted_at=null
                 """);
+            for (var dates : List.of(
+                    Map.of("dateReceived", "2026-01-02"),
+                    Map.of("expectedArrivalDate", "2026-01-02"),
+                    Map.of("dateReceived", "2026-02-30", "expectedArrivalDate", "2026-03-03"),
+                    Map.of("dateReceived", "2026-01-02", "expectedArrivalDate", "2026-01-01"))) {
+                var body = new java.util.HashMap<String, Object>(dates);
+                body.put("shipmentType", "HKG_HONGKONG");
+                assertEquals(400, controller.create(body, auth).getStatusCode().value());
+            }
             for (String date : List.of("20500101", "20500102")) {
                 String number = "TEST-" + date + "-000001";
                 var result = controller.create(Map.of("shipmentType", "HKG_HONGKONG", "houseAWBNumber", number,
+                        "dateReceived", "2026-01-02", "expectedArrivalDate", "2026-01-06",
                         "shipperId", customer.toString(), "receiverId", customer.toString(), "description", "Test"), auth);
                 assertEquals(200, result.getStatusCode().value());
                 assertEquals(1, jdbc.queryForObject("""
                     select count(*) from house_awbs
-                    where house_awb_number=? and shipment_type='HKG_HONGKONG' and tracking_number like ?
+                    where received_at='2026-01-02' and expected_arrival_date='2026-01-06'
+                    and house_awb_number=? and shipment_type='HKG_HONGKONG' and tracking_number like ?
                     """, Integer.class, number, "%-HAWB-" + date + "-000001"));
             }
         });

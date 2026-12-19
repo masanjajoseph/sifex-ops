@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { use, useState, useEffect, useCallback, useRef } from 'react';
+import {useSession} from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import {
   Plane, Package, Weight, DollarSign, X, Plus, ChevronDown, ChevronRight, Ship, UserSquare2, CheckCircle2, AlertCircle, Trash2,
@@ -9,6 +10,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { hawbDateError } from '@/lib/hawb-dates';
 import { DatePicker } from '@/components/ui/date-picker';
 import { TimePicker } from '@/components/ui/TimePicker';
 import { cn } from '@/lib/utils';
@@ -45,7 +47,7 @@ const createHawb = (): HAWBEntry => ({
   chargeableWeight: 0, freightRate: 0, freightAmount: 0,
 });
 
-const DRAFT_KEY = 'sifex_new_export_draft';
+
 
 const totalCubicCm = (parcels: ParcelItem[]) =>
   parcels.reduce((sum, p) => sum + p.length * p.width * p.height * p.quantity, 0);
@@ -54,9 +56,17 @@ const calcVw = (l: number, w: number, h: number) => Math.round((l * w * h) / 600
 
 const emptySr = (): SenderReceiver => ({ name: '', company: '', phone: '', address: '', city: '', country: '' });
 
-export default function NewExportPage() {
+export default function NewExportPage({ searchParams }: {
+  searchParams: Promise<{ mode?: string | string[] }>;
+}) {
+  const mode = use(searchParams).mode === 'hawb' ? 'hawb' : 'mawb';
+  return <ExportForm key={mode} mode={mode} />;
+}
+
+function ExportForm({ mode }: { mode: 'mawb' | 'hawb' }) {
   const router = useRouter();
-  const [mode, setMode] = useState<'mawb' | 'hawb'>('mawb');
+  const {data:session}=useSession();
+  const draftKey=session?.user?.id?'sifex-export:'+session.user.id+':'+mode:null;
   const [step, setStep] = useState(0);
   const [airlineId, setAirlineId] = useState('');
   const [flightNumber, setFlightNumber] = useState('');
@@ -75,16 +85,8 @@ export default function NewExportPage() {
   const [airlines, setAirlines] = useState<{ id: string; iataCode: string; name: string }[]>([]);
 
   const [resumeDraft, setResumeDraft] = useState(false);
-  const [saving, setSaving] = useState<'saving' | 'saved' | null>(null);
+  const [saving, setSaving] = useState<'saving' | 'saved' | 'failed' | null>(null);
   const hasUserData = useRef(false);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('mode') === 'hawb') {
-      setMode('hawb');
-      setStep(0);
-    }
-  }, []);
 
   useEffect(() => {
     fetch('/api/stations').then(r => r.ok && r.json()).then(j => setStations(j?.data || [])).catch(() => {});
@@ -93,22 +95,24 @@ export default function NewExportPage() {
   }, []);
 
   useEffect(() => {
+    setResumeDraft(false);
     try {
-      const saved = localStorage.getItem(DRAFT_KEY);
+      if(!draftKey)return;
+      const saved = localStorage.getItem(draftKey);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed.hawbs?.length > 0 && parsed.hawbs.some((h: HAWBEntry) => h.sender.name || h.receiver.name)) {
+        if (mode==="mawb" ? parsed.flightNumber||parsed.airlineId||parsed.originStation||parsed.destinationStation : parsed.hawbs?.length > 0) {
           setResumeDraft(true);
         }
       }
     } catch {}
-  }, []);
+  }, [draftKey,mode]);
 
   useEffect(() => {
-    if (resumeDraft) return;
+    if (!draftKey || resumeDraft || success) return;
     if (!hasUserData.current) {
       const hasData = originStation || destinationStation || flightNumber || airlineId ||
-        hawbs.some(h => h.sender.name || h.receiver.name || h.description || h.parcels.some(p => p.description));
+        hawbs.some(h => h.sender.name || h.receiver.name || h.description || h.dateReceived || h.expectedArrivalDate || h.awbType || h.parcels.some(p => p.description));
       if (!hasData) return;
       hasUserData.current = true;
     }
@@ -116,16 +120,17 @@ export default function NewExportPage() {
     const timer = setTimeout(() => {
       try {
         const draft = { step, airlineId, flightNumber, originStation, destinationStation, hawbs, expandedHawb, departureDate, departureTime };
-        localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-      } catch {}
-      setSaving('saved');
+        localStorage.setItem(draftKey, JSON.stringify(draft));
+        setSaving('saved');
+      } catch {setSaving('failed')}
     }, 800);
     return () => clearTimeout(timer);
-  }, [step, airlineId, flightNumber, originStation, destinationStation, hawbs, expandedHawb, departureDate, departureTime, resumeDraft]);
+  }, [step, airlineId, flightNumber, originStation, destinationStation, hawbs, expandedHawb, departureDate, departureTime, resumeDraft, success, draftKey]);
 
   const loadDraft = () => {
     try {
-      const saved = localStorage.getItem(DRAFT_KEY);
+      if(!draftKey)return;
+      const saved = localStorage.getItem(draftKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         setStep(parsed.step ?? 0);
@@ -143,7 +148,7 @@ export default function NewExportPage() {
   };
 
   const clearDraft = () => {
-    localStorage.removeItem(DRAFT_KEY);
+    try{if(draftKey)localStorage.removeItem(draftKey)}catch{}
     setResumeDraft(false);
   };
 
@@ -215,7 +220,7 @@ export default function NewExportPage() {
 
   const canProceed = () => {
     if (mode === 'mawb') return Boolean(originStation && destinationStation && flightNumber && departureDate);
-    return hawbs.length === 1 && hawbs.every(h => awbTypes.some(t => t.code === h.awbType) && h.sender.name && h.receiver.name && h.description && h.parcels.some(p => p.description && p.weight > 0));
+    return hawbs.length === 1 && hawbs.every(h => !hawbDateError(h) && awbTypes.some(t => t.code === h.awbType) && h.sender.name && h.receiver.name && h.description && h.parcels.some(p => p.description && p.weight > 0));
   };
 
   const renderField = (label: string, value: string | number, onChange: (v: string) => void, opts?: { type?: string; placeholder?: string; required?: boolean; className?: string }) => (
@@ -228,6 +233,7 @@ export default function NewExportPage() {
   );
 
   const handleCreateMawb = async () => {
+    if(!navigator.onLine)return setError('Continue drafting offline. Reconnect to create the shipment.');
     setSubmitting(true); setError('');
 
     if (!originStation || !destinationStation) {
@@ -274,9 +280,16 @@ export default function NewExportPage() {
   };
 
   const handleCreateHawb = async () => {
+    if(!navigator.onLine)return setError('Continue drafting offline. Reconnect to create the shipment.');
     setSubmitting(true); setError('');
     const hawb = hawbs[0];
 
+    const dateError=hawbDateError(hawb);
+    if (dateError) {
+      setError(dateError);
+      setSubmitting(false);
+      return;
+    }
     if (!awbTypes.some(t => t.code === hawb.awbType)) {
       setError('Select an active AWB Type.');
       setSubmitting(false);
@@ -329,6 +342,8 @@ export default function NewExportPage() {
           currency: hawb.currency,
           customsValue: Number(hawb.customsValue) || 0,
           shipmentType: hawb.awbType,
+          dateReceived: hawb.dateReceived,
+          expectedArrivalDate: hawb.expectedArrivalDate,
         }),
       });
       if (!hawbRes.ok) {
@@ -390,7 +405,7 @@ export default function NewExportPage() {
             {isHawb ? 'Back to House AWBs' : 'Back to Exports'}
           </Button>
           <Button onClick={() => {
-            if (isHawb) { window.location.href = '/workspace/export/new?mode=hawb'; return; }
+            if (isHawb) { hasUserData.current = false; const next = createHawb(); setHawbs([next]); setExpandedHawb(next.id); setStep(0); setSuccess(false); setCreatedId(''); setError(''); return; }
             router.push(`/workspace/master-awb/${createdId}`);
           }}>
             {isHawb ? 'Create Another' : 'View MAWB'}
@@ -438,7 +453,7 @@ export default function NewExportPage() {
 
       {saving && !resumeDraft && (
         <div className="flex items-center justify-end gap-1.5 text-xs text-gray-400 dark:text-gray-500">
-          {saving === 'saving' ? (
+          {saving === 'failed' ? <span role="alert" className="text-red-600">Draft could not be saved. Keep this page open.</span> : saving === 'saving' ? (
             <>
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
               Saving to draft...
@@ -632,20 +647,21 @@ export default function NewExportPage() {
                     </div>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <div className="space-y-1">
-                        <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Date Received</Label>
+                        <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Date Received <span className="text-[#d00020]">*</span></Label>
                         <DatePicker
-                          value={hawb.dateReceived}
+                          required value={hawb.dateReceived}
                           onChange={v => updateHawb(hawb.id, 'dateReceived', v)}
                           placeholder="Select date received"
                         />
                       </div>
                       <div className="space-y-1">
-                        <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Expected Arrival Date</Label>
+                        <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Expected Arrival Date <span className="text-[#d00020]">*</span></Label>
                         <DatePicker
-                          value={hawb.expectedArrivalDate}
+                          required min={hawb.dateReceived} value={hawb.expectedArrivalDate}
                           onChange={v => updateHawb(hawb.id, 'expectedArrivalDate', v)}
                           placeholder="Select expected arrival"
                         />
+                        {hawb.dateReceived && hawb.expectedArrivalDate && hawbDateError(hawb) && <p role="alert" className="text-xs text-red-600">{hawbDateError(hawb)}</p>}
                       </div>
                     </div>
                   </div>

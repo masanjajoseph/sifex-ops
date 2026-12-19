@@ -29,6 +29,8 @@ interface HAWBDetail {
   customsValue: number;
   cargoStatus: string;
   shipmentType: string;
+  receivedAt?:string;
+  expectedArrivalDate?:string;
   createdAt: string;
   shipper: { id: string; name: string; company?: string; phone?: string; address?: string; city?: string; country?: string };
   receiver: { id: string; name: string; company?: string; phone?: string; address?: string; city?: string; country?: string };
@@ -320,6 +322,7 @@ export default function HouseAWBDetailPage() {
                 {new Date(hawb.createdAt).toLocaleDateString()}
               </span>
             </div>
+            {[["Date received",hawb.receivedAt],["Expected arrival",hawb.expectedArrivalDate]].map(([label,date])=>date&&<div key={label} className="mt-3 flex items-center justify-between text-sm"><span>{label}</span><time dateTime={date.slice(0,10)}>{new Date(date.slice(0,10)).toLocaleDateString('en-GB',{timeZone:'UTC'})}</time></div>)}
           </div>
 
           {hawb.cargoStatus === 'AWAITING_DELIVERY' && (
