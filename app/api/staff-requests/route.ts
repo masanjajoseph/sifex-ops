@@ -1,3 +1,4 @@
+import { localDay, sources } from '@/lib/cash-outflows';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { compare } from 'bcryptjs';
@@ -16,6 +17,24 @@ const base = { action: z.literal('SUBMIT'), purpose: z.string().trim().min(3).ma
 const command = z.intersection(
   z.object({ pin: z.string().regex(/^\d{4}$/) }),
   z.union([
+    z.object({
+      action: z.literal('EXPENSE'),
+      payee: z.string().trim().min(2).max(150),
+      category: z.string().trim().min(2).max(100),
+      purpose: base.purpose,
+      amount: z.number().int().positive().max(2147483647),
+      paidOn: date.refine((d) => d <= localDay() && d >= '0001-01-01'),
+      method: z.enum(['CASH', 'BANK', 'MOBILE']),
+      reference: z.string().trim().min(3).max(100).toUpperCase(),
+    }),
+    z.object({
+      action: z.literal('SETTLE'),
+      id: z.string().uuid(),
+      receipt: z.string().trim().min(3).max(200),
+      expenseAmount: z.number().int().nonnegative().max(2147483647),
+      returned: z.number().int().nonnegative().max(2147483647),
+      category: z.string().trim().min(2).max(100),
+    }),
     z
       .object({
         ...base,
@@ -73,6 +92,20 @@ export async function GET(req: Request) {
   const scope = q.get('scope'),
     id = q.get('id');
   const grants = user.permissions || [];
+  if (scope === 'expenses') {
+    if (!financePermissions.some((p) => grants.includes(p))) return fail('Access denied', 403);
+    const canRecord = grants.includes('finance.pay');
+    if (id) {
+      if (!z.string().uuid().safeParse(id).success) return fail('Invalid expense');
+      const row = await prisma.cashOutflow.findUnique({ where: { id } });
+      return row ? reply(row) : fail('Record not found', 404);
+    }
+    const rows = await prisma.cashOutflow.findMany({
+      omit: { signature: true },
+      orderBy: [{ paidOn: 'desc' }, { createdAt: 'desc' }],
+    });
+    return reply({ canRecord, rows });
+  }
   let where: Prisma.StaffRequestWhereInput;
   if (scope === 'hr' && grants.some((p) => ['hr.view', 'hr.leave'].includes(p))) where = { kind: 'LEAVE' };
   else if (scope === 'finance' && financePermissions.some((p) => grants.includes(p)))
@@ -100,6 +133,8 @@ export async function POST(req: Request) {
   if (!parsed.success) return fail('Check the required fields, dates, amount and four-digit PIN.');
   const data = parsed.data,
     id = user.id;
+  if ((data.action === 'EXPENSE' || data.action === 'SETTLE') && !user.permissions?.includes('finance.pay'))
+    return fail('Accountant permission required.', 403);
   try {
     return await prisma.$transaction(
       async (tx) => {
@@ -135,6 +170,61 @@ export async function POST(req: Request) {
           image: actor.signatureImage,
           note: data.action === 'REJECT' ? data.note : '',
         };
+        async function auditExpense(outflowId: string, action: string) {
+          await tx.auditLog.create({
+            data: { userId: id, action, entity: 'CashOutflow', entityId: outflowId },
+          });
+        }
+        if (data.action === 'EXPENSE') {
+          const { payee, category, purpose, amount, method, reference, paidOn } = data;
+          if (await tx.staffRequest.findUnique({ where: { reference }, select: { id: true } }))
+            return fail('Payment reference already recorded.', 409);
+          const saved = await tx.cashOutflow.create({
+            data: {
+              source: 'MANUAL',
+              payee,
+              category,
+              purpose,
+              amount,
+              expenseAmount: amount,
+              method,
+              reference,
+              paidOn: new Date(paidOn),
+              recordedBy: id,
+              recorder: entry.name,
+              signature: entry.image,
+            },
+          });
+          await auditExpense(saved.id, 'RECORD_EXPENSE');
+          return reply({ id: saved.id }, 201);
+        }
+        if (data.action === 'SETTLE') {
+          const row = await tx.cashOutflow.findUnique({ where: { id: data.id } });
+          if (!row || row.source !== 'PETTY_CASH' || row.expenseAmount !== null)
+            return fail('No pending voucher found.', 409);
+          const voucher = await tx.staffRequest.findUnique({
+            where: { id: row.requestId! },
+            select: { owner: true },
+          });
+          if (!voucher || voucher.owner === id) return fail('You cannot verify your own voucher.', 403);
+          if (data.expenseAmount + data.returned !== row.amount)
+            return fail('Expenses plus cash returned must equal the voucher amount.', 400);
+          const changed = await tx.cashOutflow.updateMany({
+            where: { id: row.id, expenseAmount: null },
+            data: {
+              expenseAmount: data.expenseAmount,
+              returned: data.returned,
+              receipt: data.receipt,
+              category: data.category,
+              verifiedBy: id,
+              verifiedAt: new Date(),
+              signature: entry.image,
+            },
+          });
+          if (!changed.count) return fail('Voucher already verified.', 409);
+          await auditExpense(row.id, 'VERIFY_PETTY_CASH');
+          return reply({ id: row.id });
+        }
         let record: StaffRequest,
           oldStatus: string | null = null;
         if (data.action === 'SUBMIT') {
@@ -190,6 +280,24 @@ export async function POST(req: Request) {
               ...(data.action === 'PAY' ? { reference: data.reference, method: data.method } : {}),
             },
           });
+        }
+        if (data.action === 'PAY' && record.kind === 'PETTY_CASH') {
+          const saved = await tx.cashOutflow.create({
+            data: {
+              requestId: record.id,
+              source: record.kind,
+              category: sources.PETTY_CASH,
+              purpose: record.purpose,
+              payee: record.requester,
+              amount: record.amount!,
+              method: data.method,
+              reference: data.reference,
+              paidOn: new Date(localDay(new Date(entry.at))),
+              recordedBy: id,
+              recorder: entry.name,
+            },
+          });
+          await auditExpense(saved.id, 'RECORD_DISBURSEMENT');
         }
         await tx.auditLog.create({
           data: {

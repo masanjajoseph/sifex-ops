@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Wallet,
 } from 'lucide-react';
+import { Expenses } from './Expenses';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { kinds, stages, labels, methods, type RecordView, type Action } from '@/lib/staff-workflow';
@@ -71,6 +72,7 @@ function Badge({ status }: { status: RecordView['status'] }) {
   );
 }
 export function StaffRequests({ scope }: { scope: keyof typeof names }) {
+  const [expenses, setExpenses] = useState(false);
   const staff = scope === 'staff';
   const [rows, setRows] = useState<RecordView[]>([]),
     [selected, setSelected] = useState<RecordView | null>(null);
@@ -161,6 +163,18 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
     </p>
   ) : null;
   const details = selected || kind;
+  if (scope === 'finance' && expenses)
+    return (
+      <Expenses
+        back={(id) => {
+          setExpenses(false);
+          setMessage('');
+          if (id) void open(id);
+          else if (selected) void open(selected.id);
+          void load();
+        }}
+      />
+    );
   return (
     <main className="space-y-5 text-sm text-slate-900 dark:text-slate-100">
       <style>
@@ -180,19 +194,32 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
           }
           breadcrumbs={[{ label: 'Workspace', href: '/workspace' }, { label: names[scope] }]}
           action={
-            <Button
-              variant="outline"
-              disabled={busy || loading}
-              onClick={() => {
-                setError('');
-                setMessage('');
-                void load();
-                if (selected) void open(selected.id);
-              }}
-            >
-              <RefreshCw className="mr-2 size-4" />
-              Refresh
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {scope === 'finance' && (
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    setExpenses(true);
+                    setAction(null);
+                  }}
+                >
+                  Expenses
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                disabled={busy || loading}
+                onClick={() => {
+                  setError('');
+                  setMessage('');
+                  void load();
+                  if (selected) void open(selected.id);
+                }}
+              >
+                <RefreshCw className="mr-2 size-4" />
+                Refresh
+              </Button>
+            </div>
           }
         />
       </div>

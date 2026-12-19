@@ -2335,3 +2335,28 @@ model CompanySeal {
   image String
   @@map("company_seals")
 }
+
+model CashOutflow {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestId  String?  @unique @map("request_id") @db.Uuid
+  source     String
+  category   String
+  payee      String
+  purpose    String
+  amount     Int
+  method     String
+  reference  String   @unique
+  paidOn     DateTime @map("paid_on") @db.Date
+  recordedBy String   @map("recorded_by") @db.Uuid
+  recorder   String
+  signature  String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([paidOn])
+  expenseAmount Int? @map("expense_amount")
+  returned Int @default(0)
+  receipt String?
+  verifiedBy String? @map("verified_by") @db.Uuid
+  verifiedAt DateTime? @map("verified_at") @db.Timestamptz(6)
+  @@map("cash_outflows")
+}
