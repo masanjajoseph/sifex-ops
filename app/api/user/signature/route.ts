@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
-import { hash } from "bcryptjs";
+import { compare, hash } from "bcryptjs";
 import { sendEmail, pinChangedEmailTemplate } from "@/lib/email";
 import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 
@@ -66,20 +66,26 @@ export const PUT = withErrorHandler(async (req: NextRequest) => {
   if (body.pin !== undefined) {
     if (typeof body.pin !== "string" || !/^\d{4}$/.test(body.pin))
       return apiError(new Error("PIN must be exactly 4 digits"), 400);
+    const account = await prisma.user.findUnique({where:{id:session.user.id},select:{password:true}});
+    if (!account || typeof body.currentPassword !== 'string' || !await compare(body.currentPassword, account.password))
+      return apiError(new Error('Current password is incorrect'), 403);
     data.signaturePin = await hash(body.pin, 10);
+  }
+
+  if (Object.keys(data).length === 0) return apiError(new Error("No fields to update"), 400);
+
+  const changed = await prisma.user.updateMany({
+    where: { id: session.user.id, ...(body.pin !== undefined ? {signaturePin:null} : {}) },
+    data: data as any,
+  });
+
+  if (!changed.count) return apiError(new Error("Use email verification to change your PIN."),403);
+  if (body.pin !== undefined) {
     sendEmail({
       to: session.user.email,
       subject: "Signature PIN Set",
       html: pinChangedEmailTemplate(),
     }).catch(() => {});
   }
-
-  if (Object.keys(data).length === 0) return apiError(new Error("No fields to update"), 400);
-
-  await prisma.user.update({
-    where: { id: session.user.id },
-    data: data as any,
-  });
-
   return apiSuccess({ message: "Signature settings updated" });
 });

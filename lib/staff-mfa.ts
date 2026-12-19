@@ -70,3 +70,28 @@ export async function verifyMfa(id: string, code: string) {
     return true;
   });
 }
+
+// Changing devices must never deactivate the enrolled authenticator before proof of the new one.
+export async function prepareDevice(id:string,email:string,code:string){
+ if(!await verifyMfa(id,code))return null
+ const secret=new Secret({size:20})
+ await prisma.staffMfa.update({where:{userId:id},data:{replacement:encrypt(id,secret),replaceUntil:new Date(Date.now()+600000)}})
+ return new TOTP({issuer:'Sifex',label:email,secret}).toString()
+}
+export async function confirmDevice(id:string,code:string){
+ if(!/^\d{6}$/.test(code))return false
+ return prisma.$transaction(async tx=>{
+ await tx.$queryRaw`SELECT user_id FROM staff_mfa WHERE user_id=${id}::uuid FOR UPDATE`
+ const f=await tx.staffMfa.findUnique({where:{userId:id}})
+ if(!f?.replacement||!f.replaceUntil||f.replaceUntil<=new Date()||(f.blockedUntil&&f.blockedUntil>new Date()))return false
+ const now=Date.now()
+ const delta=new TOTP({secret:decrypt(id,f.replacement)}).validate({token:code,timestamp:now,window:1})
+ if(delta===null){
+ await tx.staffMfa.update({where:{userId:id},data:{failures:(f.failures+1)%5,blockedUntil:f.failures>=4?new Date(now+300000):null}})
+ return false
+ }
+ await tx.staffMfa.update({where:{userId:id},data:{encryptedSecret:f.replacement,replaceUntil:null,replacement:null,failures:0,blockedUntil:null,lastStep:BigInt(Math.floor(now/30000)+delta)}})
+ await tx.auditLog.create({data:{userId:id,action:'CHANGE_DEVICE',entity:'StaffMfa',entityId:id}})
+ return true
+ })
+}

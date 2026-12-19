@@ -11,6 +11,7 @@ final class ModuleAccess {
         String resource = parts[0];
         String id = parts.length > 1 ? parts[1] : "";
         boolean read = "GET".equals(method) || "HEAD".equals(method);
+        if (resource.equals("settings") || (!read && Set.of("stations","currencies","exchange-rates","freight-rates","airlines","awb-types").contains(resource))) return false;
         if (Set.of("user","auth","health","version","notifications","workflow","workflow-progress","timeline").contains(resource)) return true;
         if ("tracking".equals(resource) && id.isEmpty() && read) return true;
         if ("dashboard".equals(resource)) return user.hasPermission((id.isEmpty() ? "reports" : id) + ".view");

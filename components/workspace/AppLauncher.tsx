@@ -4,7 +4,7 @@ import { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search, Grid, List, Plane, PackageOpen, Warehouse, Receipt, Truck, Users, UserCog, ShoppingCart, BarChart3, Settings, Package, MapPin, Shield, FileText, FileSpreadsheet } from 'lucide-react';
 import { AppCard } from '@/components/ui/AppCard';
-import { SYSTEM_MODULES, ModuleCategory } from '@/config/modules';
+import { getAccessibleModules, ModuleCategory } from '@/config/modules';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { cn } from '@/lib/utils';
 
@@ -202,11 +202,5 @@ export function AppLauncher({
         </div>
       )}
     </div>
-  );
-}
-
-function getAccessibleModules(userPermissions: string[]) {
-  return SYSTEM_MODULES.filter((module) =>
-    module.requiredPermissions.some((perm) => userPermissions.includes(perm))
   );
 }

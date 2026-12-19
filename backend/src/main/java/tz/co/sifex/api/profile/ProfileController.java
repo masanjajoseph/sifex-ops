@@ -40,11 +40,17 @@ public class ProfileController {
         List<String> sets = new ArrayList<>(); MapSqlParameterSource p = new MapSqlParameterSource("id", user.userId());
         if (body.containsKey("signatureImage")) { sets.add("signature_image=:signatureImage"); p.addValue("signatureImage", body.get("signatureImage")); }
         if (body.containsKey("pin")) {
-            String pin = text(body.get("pin")); if (pin == null || !pin.matches("^\\d{4,10}$")) return bad("PIN must be 4-10 digits");
+            String pin = text(body.get("pin")); if (pin == null || !pin.matches("^\\d{4}$")) return bad("PIN must be 4 digits");
+            String password = jdbc.queryForObject("select password from users where id=:id::uuid", p, String.class);
+            if (!(body.get("currentPassword") instanceof String current) || !encoder.matches(current,password))
+                return bad("Current password is incorrect");
             sets.add("signature_pin=:pin"); p.addValue("pin", encoder.encode(pin));
         }
         if (sets.isEmpty()) return bad("No fields to update");
-        sets.add("updated_at=now()"); jdbc.update("update users set " + String.join(", ", sets) + " where id=:id::uuid", p);
+        sets.add("updated_at=now()");
+        int changed = jdbc.update("update users set " + String.join(", ", sets) + " where id=:id::uuid"
+                + (body.containsKey("pin") ? " and signature_pin is null" : ""), p);
+        if (changed != 1) return bad("Use email verification to change your PIN.");
         if (body.containsKey("pin")) email.sendPinChanged(user.email());
         return ok(Map.of("message", "Signature settings updated"));
     }
@@ -84,8 +90,8 @@ public class ProfileController {
         AuthenticatedUser user = principal(authentication); if (user == null) return unauthorized();
         String code=text(body.get("code")), pin=text(body.get("pin"));
         if (code == null || pin == null) return bad("Code and pin are required");
-        if (!pin.matches("^\\d{4,10}$")) return bad("PIN must be 4-10 digits");
-        List<Map<String,Object>> rows = jdbc.queryForList("select otp_code as \"otpCode\", otp_expires_at as \"otpExpiresAt\", otp_type as \"otpType\", otp_attempts as \"otpAttempts\" from users where id=:id::uuid", new MapSqlParameterSource("id", user.userId()));
+        if (!pin.matches("^\\d{4}$")) return bad("PIN must be 4 digits");
+        List<Map<String,Object>> rows = jdbc.queryForList("select otp_code as \"otpCode\", otp_expires_at as \"otpExpiresAt\", otp_type as \"otpType\", otp_attempts as \"otpAttempts\" from users where id=:id::uuid and otp_expires_at > now()", new MapSqlParameterSource("id", user.userId()));
         if (rows.isEmpty() || rows.get(0).get("otpCode") == null || !"PIN_CHANGE".equals(rows.get(0).get("otpType"))) return bad("No verification code requested");
         Map<String,Object> record=rows.get(0); int attempts=((Number)record.get("otpAttempts")).intValue();
         if (attempts >= 5) return ResponseEntity.status(429).body(Map.of("success",false,"error","Too many failed attempts. Request a new code."));

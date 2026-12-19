@@ -2300,5 +2300,38 @@ model StaffMfa {
   failures        Int       @default(0)
   blockedUntil    DateTime? @map("blocked_until") @db.Timestamptz(6)
 
+  pinFailures Int @default(0) @map("pin_failures")
+  pinBlockedUntil DateTime? @map("pin_blocked_until") @db.Timestamptz(6)
+  replacement String?
+  replaceUntil DateTime? @map("replace_until") @db.Timestamptz(6)
   @@map("staff_mfa")
+}
+
+model StaffRequest {
+  id          String   @id @default(uuid()) @db.Uuid
+  owner       String   @db.Uuid
+  requester   String
+  kind        String
+  status      String
+  purpose     String
+  amount      Int?
+  startDay    String?  @map("start_day")
+  endDay      String?  @map("end_day")
+  repayment   String?
+  category    String?
+  method      String?
+  reference   String?  @unique
+  seal        String?
+  history     Json
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  @@index([owner, createdAt])
+  @@index([kind, status])
+  @@map("staff_requests")
+}
+
+model CompanySeal {
+  id String @id
+  image String
+  @@map("company_seals")
 }

@@ -4,18 +4,18 @@ import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
 export const dynamic = "force-dynamic";
-const SETTINGS_PERMISSION = "settings.update";
+
 function springUser(session: any) { return { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: session.user.roles || [], departmentId: session.user.departmentId || null, branchId: session.user.branchId || null }; }
 function canUpdateSettings(session: Awaited<ReturnType<typeof auth>>): boolean {
   if (!session?.user) return false;
   const roles = (session.user as any).roles as string[] | undefined;
   if (roles?.includes("SUPER_ADMIN") || roles?.includes("ADMIN")) return true;
-  const permissions = (session.user as any).permissions as string[] | undefined;
-  return permissions?.includes(SETTINGS_PERMISSION) ?? false;
+  return false;
 }
 export const GET = withErrorHandler(async (req: NextRequest) => {
   const session = await auth();
   if (!session?.user) return apiError(new Error("Unauthorized"), 401);
+  if (!canUpdateSettings(session)) return apiError(new Error("Forbidden"), 403);
   if (isSpringApiEnabled()) { const spring = await springApiFetch(`/api/v2/settings`, { method: "GET", user: springUser(session) }); return NextResponse.json(spring.data, { status: spring.status }); }
   const settings = await prisma.systemSettings.findFirst();
   if (!settings) return apiSuccess({ companyName: "", companyCode: "", defaultCurrency: "USD", defaultChargeableDivisor: 6000, autoGenerateTracking: true, exchangeRate: 1, taxPercentage: 0, mawbPrefix: "SFX-MAWB", hawbPrefix: "SFX-HAWB", trackingPrefix: "SFXTRK", operationalStations: [] });
@@ -24,9 +24,10 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
 export const PUT = withErrorHandler(async (req: NextRequest) => {
   const session = await auth();
   if (!session?.user) return apiError(new Error("Unauthorized"), 401);
+  if (!canUpdateSettings(session)) return apiError(new Error("Forbidden"), 403);
   const body = await req.json();
   if (isSpringApiEnabled()) { const spring = await springApiFetch(`/api/v2/settings`, { method: "PUT", body: JSON.stringify(body), user: springUser(session) }); return NextResponse.json(spring.data, { status: spring.status }); }
-  if (!canUpdateSettings(session)) return apiError(new Error("Insufficient permissions to update settings"), 403);
+
   const allowedFields = ["defaultCurrency", "exchangeRate", "taxPercentage", "defaultChargeableDivisor", "autoGenerateTracking", "trackingPrefix", "mawbPrefix", "hawbPrefix", "companyName", "companyCode", "operationalStations"];
   const data: Record<string, unknown> = {}; for (const key of allowedFields) { if (body[key] !== undefined) data[key] = body[key]; }
   const existing = await prisma.systemSettings.findFirst();

@@ -9,7 +9,9 @@ export function allowed(actor: Actor, ...codes: string[]) {
 export function canOpen(actor: Actor, path: string, params: URLSearchParams) {
   const [, , name, sub] = path.split('/');
   if (path === '/driver' || path.startsWith('/driver/')) return allowed(actor, 'driver.view');
-  if (!name || name === 'profile') return true;
+  if (!name || name === 'profile' || name === 'staff') return true;
+  if (name === 'settings') return allowed(actor);
+  if (name === 'finance' || name === 'hr') return !!getModuleById(name)?.requiredPermissions.some(p => actor.permissions.includes(p));
   if (name === 'overview') return allowed(actor, 'reports.view');
   const mod = getModuleById(name);
   if (!mod || !allowed(actor, ...mod.requiredPermissions)) return false;
@@ -36,6 +38,8 @@ export function canCall(actor: Actor, path: string, method: string, params: URLS
   const [, , resource, id, operation] = path.split('/');
   const read = method === 'GET' || method === 'HEAD';
   if (allowed(actor)) return true;
+  if (resource === 'staff-requests') return true;
+  if (resource === 'settings') return false;
   if (resource === 'driver') return allowed(actor, 'driver.view') && (read || (method === 'PATCH' && allowed(actor, 'driver.update')));
   if (resource === 'users' && (id === 'complete-first-login' ||
       (id === actor.id && (read || method === 'PATCH') && !operation))) return true;
@@ -52,6 +56,7 @@ export function canCall(actor: Actor, path: string, method: string, params: URLS
   if (resource === 'riders' && !read) return allowed(actor, 'delivery.assign');
   if ((resource === 'assignments' && !read) || (resource === 'deliveries' && method === 'POST')) return allowed(actor, 'delivery.assign');
   if (read && ['airlines','awb-types','stations','currencies','exchange-rates','freight-rates'].includes(resource)) return true;
+  if (!read && areas[resource] === 'settings') return false;
   if (read && ['master-awbs','house-awbs'].includes(resource)) {
     const scope = params.get('scope');
     if (scope && ['warehouse','export','import'].includes(scope)) return allowed(actor, scope + '.view');

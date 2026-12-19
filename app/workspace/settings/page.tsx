@@ -6,11 +6,11 @@ import {
   Settings, Save, RefreshCw, Plus, Pencil, Trash2, DollarSign, Plane, X, CheckCircle2, AlertCircle, Lock, Loader2,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { PaymentSeal } from '@/components/workspace/StaffSettings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-const SETTINGS_PERMISSION = 'settings.update';
 
 interface Station {
   id: string;
@@ -49,8 +49,7 @@ export default function SettingsPage() {
   const { data: session } = useSession();
   const canUpdate = !!(
     session?.user?.roles?.includes('SUPER_ADMIN') ||
-    session?.user?.roles?.includes('ADMIN') ||
-    session?.user?.permissions?.includes(SETTINGS_PERMISSION)
+    session?.user?.roles?.includes('ADMIN')
   );
 
   const [stations, setStations] = useState<Station[]>([]);
@@ -383,6 +382,7 @@ export default function SettingsPage() {
       />
 
       <div className="grid gap-6 lg:grid-cols-2">
+        <PaymentSeal />
         {/* Company Settings */}
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="mb-4 flex items-center justify-between">

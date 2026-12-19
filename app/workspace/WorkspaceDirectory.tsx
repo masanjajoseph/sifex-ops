@@ -33,7 +33,9 @@ export function WorkspaceDirectory({ permissions, roles }: { permissions: string
   const [query, setQuery] = useState('');
   const term = query.trim().toLowerCase();
   const admin = roles.some(role => ['SUPER_ADMIN', 'ADMIN'].includes(role));
-  const accessible = admin ? SYSTEM_MODULES : getAccessibleModules(permissions);
+  const accessible = admin ? SYSTEM_MODULES.filter(m =>
+    !['finance','hr'].includes(m.id) || m.requiredPermissions.some(p => permissions.includes(p))
+  ) : getAccessibleModules(permissions);
   const shortcuts = actions.filter(action =>
     accessible.some(m => m.id === action.module) &&
     (admin || !action.permission || permissions.includes(action.permission))
@@ -41,6 +43,7 @@ export function WorkspaceDirectory({ permissions, roles }: { permissions: string
   if (permissions.includes('driver.view')) {
     shortcuts.unshift({ module: 'driver', label: 'Driver Portal', icon: Truck, href: '/driver' });
   }
+  shortcuts.push({ module: 'staff', label: 'Staff Portal', icon: UserRound, href: '/workspace/staff' });
   if (shortcuts.length < 3) {
     shortcuts.push({ module: 'profile', label: 'My profile', icon: UserRound, href: '/workspace/profile' });
   }

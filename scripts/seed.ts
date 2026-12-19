@@ -38,6 +38,7 @@ interface RoleDef {
 }
 
 const SYSTEM_ROLES: RoleDef[] = [
+  { code: "ACCOUNTANT", name: "Accountant", description: "Countersign and record approved payments", isSystem: true },
   { code: "SUPER_ADMIN", name: "Super Administrator", description: "Full system access with all permissions", isSystem: true },
   { code: "ADMIN", name: "Administrator", description: "Administrative access to manage users and settings", isSystem: true },
   { code: "CEO", name: "Chief Executive Officer", description: "Executive access to all reports and analytics", isSystem: true },
@@ -65,6 +66,7 @@ enum PermissionModule {
   DELIVERY = "delivery",
   CUSTOMERS = "customers",
   HR = "hr",
+  FINANCE = "finance",
   PROCUREMENT = "procurement",
   REPORTS = "reports",
   SETTINGS = "settings",
@@ -120,6 +122,8 @@ const SYSTEM_PERMISSIONS: PermDef[] = [
   { code: "delivery.assign", name: "Assign Delivery", module: PermissionModule.DELIVERY, description: "Can assign deliveries to riders" },
   ...generateCrud("customers", "Customers"),
   ...generateCrud("hr", "HR"),
+  { code: "hr.leave", name: "Decide leave requests", module: PermissionModule.HR, description: "Approve or decline employee leave" },
+  ...["review","authorize","sign","pay"].map(action => ({ code: "finance."+action, name: "Staff payments: "+action, module: PermissionModule.FINANCE, description: "Staff payment workflow: "+action })),
   { code: "hr.attendance", name: "Manage Attendance", module: PermissionModule.HR, description: "Can manage employee attendance" },
   ...generateCrud("procurement", "Procurement"),
   { code: "procurement.approve", name: "Approve Procurement", module: PermissionModule.PROCUREMENT, description: "Can approve procurement requests" },
@@ -172,6 +176,9 @@ interface RolePermMap {
 }
 
 const ROLE_PERMISSIONS: RolePermMap[] = [
+  { roleCode: "ACCOUNTANT", permissionCodes: ["finance.sign","finance.pay"] },
+  { roleCode: "HR_MANAGER", permissionCodes: ["hr.view","hr.leave"] },
+  { roleCode: "MANAGING_DIRECTOR", permissionCodes: ["finance.authorize"] },
   { roleCode: "RIDER", permissionCodes: ["driver.view", "driver.update"] },
   {
     roleCode: "SUPER_ADMIN",
@@ -230,7 +237,7 @@ const ROLE_PERMISSIONS: RolePermMap[] = [
   },
   {
     roleCode: "FINANCE_MANAGER",
-    permissionCodes: [
+    permissionCodes: ["finance.review",
       "billing.view", "billing.create", "billing.update", "billing.delete", "billing.approve", "billing.payment",
       "customers.view", "customers.create", "customers.update",
       "master-awb.view", "house-awb.view",
@@ -285,7 +292,7 @@ const ROLE_PERMISSIONS: RolePermMap[] = [
   },
   {
     roleCode: "CEO",
-    permissionCodes: [
+    permissionCodes: ["finance.authorize",
       "reports.view", "reports.export",
       "tracking.view",
       "billing.view",

@@ -132,15 +132,26 @@ export const SYSTEM_MODULES: ModuleDefinition[] = [
     },
   },
   {
+    id: "staff", name: "Staff Portal", description: "My leave, loans, petty cash and payments",
+    icon: "Users", path: "/workspace/staff", color: "bg-blue-500", category: ModuleCategory.MANAGEMENT,
+    requiredPermissions: [], mobileVisible: true, sidebarConfig: { order: 5, group: "Management" },
+  },
+  {
+    id: "finance", name: "Staff Payments", description: "Review, sign and record staff payouts",
+    icon: "Receipt", path: "/workspace/finance", color: "bg-teal-500", category: ModuleCategory.FINANCE,
+    requiredPermissions: ["finance.review","finance.authorize","finance.sign","finance.pay"],
+    mobileVisible: true, sidebarConfig: { order: 6, group: "Finance" },
+  },
+  {
     id: "hr",
     name: "Human Resources",
-    description: "HR and attendance management",
+    description: "Review and manage staff leave requests",
     icon: "UserCog",
     path: "/workspace/hr",
     color: "bg-pink-500",
     category: ModuleCategory.MANAGEMENT,
-    requiredPermissions: ["hr.view"],
-    mobileVisible: false,
+    requiredPermissions: ["hr.view", "hr.leave"],
+    mobileVisible: true,
     sidebarConfig: {
       order: 7,
       group: "Management",
@@ -305,5 +316,5 @@ export const getModuleById = (id: string) => SYSTEM_MODULES.find((m) => m.id ===
 
 export const getAccessibleModules = (userPermissions: string[]) =>
   SYSTEM_MODULES.filter((module) =>
-    module.requiredPermissions.some((perm) => userPermissions.includes(perm))
+    module.id === "staff" || (module.id !== "settings" && module.requiredPermissions.some((perm) => userPermissions.includes(perm)))
   );

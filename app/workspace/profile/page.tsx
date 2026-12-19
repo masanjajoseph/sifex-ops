@@ -7,6 +7,7 @@ import {
   Camera, Mail, Fingerprint, Lock, Save,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { AuthenticatorSettings } from '@/components/workspace/StaffSettings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -40,6 +41,7 @@ export default function ProfilePage() {
   const [showPw, setShowPw] = useState(false);
 
   const [pin, setPin] = useState('');
+  const [pinPassword, setPinPassword] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [saving, setSaving] = useState('');
@@ -195,9 +197,10 @@ export default function ProfilePage() {
       const res = await fetch('/api/user/signature', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin }),
+        body: JSON.stringify({ pin, currentPassword: pinPassword }),
       });
       const j = await res.json();
+      setPinPassword('');
       if (j.success) { showMsg('success', 'PIN set'); setPin(''); setPinConfirm(''); setSigData(prev => prev ? { ...prev, hasPin: true } : null); }
       else showMsg('error', j.error || 'Failed');
     } catch { showMsg('error', 'Failed'); }
@@ -224,6 +227,7 @@ export default function ProfilePage() {
         </div>
       )}
 
+      <AuthenticatorSettings />
       {/* Profile Header Card */}
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
         <div className="bg-gradient-to-r from-[#d00020] to-[#a00018] p-6 sm:p-8">
@@ -331,7 +335,7 @@ export default function ProfilePage() {
             <PenLine className="h-5 w-5 text-gray-500" />
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Signature Image</h3>
           </div>
-          <p className="mb-4 text-xs text-gray-500">Upload your handwritten signature. It appears on invoices you sign.</p>
+          <p className="mb-4 text-xs text-gray-500">Upload your handwritten signature. It appears on requests, receipts and invoices you sign.</p>
           <SignatureUpload
             value={sigData?.signatureImage || ''}
             onChange={async (url) => {
@@ -398,7 +402,7 @@ export default function ProfilePage() {
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Signature PIN</h3>
           </div>
           <p className="mb-4 text-xs text-gray-500">
-            A numeric PIN used to authorize invoice signing. Changing an existing PIN requires email verification.
+            Use your PIN to sign staff requests, payment receipts and invoices. Changing an existing PIN requires email verification.
           </p>
 
           {sigData?.hasPin && otpStage === 'idle' && (
@@ -422,8 +426,9 @@ export default function ProfilePage() {
                 length={4}
                 label="Confirm PIN"
               />
+              <Input type="password" autoComplete="current-password" placeholder="Current password" value={pinPassword} onChange={e=>setPinPassword(e.target.value)} />
               <Button size="sm" className="w-full" onClick={handleSetPinDirect}
-                disabled={saving === 'pin' || !/^\d{4}$/.test(pin) || pin !== pinConfirm}>
+                disabled={saving === 'pin' || !pinPassword || !/^\d{4}$/.test(pin) || pin !== pinConfirm}>
                 {saving === 'pin' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
                 {saving === 'pin' ? 'Saving...' : 'Set PIN'}
               </Button>
