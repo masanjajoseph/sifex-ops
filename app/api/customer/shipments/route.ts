@@ -22,10 +22,10 @@ export async function GET(req: NextRequest) {
     };
     if (status) where.workflowStatus = status;
     if (search) {
-      where.OR = [
+      where.AND = [{ OR: [
         { houseAWBNumber: { contains: search, mode: 'insensitive' } },
         { masterAWB: { awbNumber: { contains: search, mode: 'insensitive' } } },
-      ];
+      ] }];
     }
 
     const shipments = await prisma.houseAWB.findMany({

@@ -333,7 +333,7 @@ export default function DeliveryPage() {
                   )}
                   {d.status === 'ARRIVED' && (
                     <>
-                      {can('delivery.update') && <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('CONFIRM_DELIVERY', d.id)}>
+                      {d.houseAWB || d.houseAWBId ? <span className="text-xs">Awaiting driver and recipient PINs</span> : can('delivery.update') && <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => handleAction('CONFIRM_DELIVERY', d.id)}>
                         <CheckCircle className="mr-1 h-3 w-3" /> Confirm Delivery
                       </Button>}
                       <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => {

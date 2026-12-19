@@ -38,17 +38,25 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     if (!shipment) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-    const timeline = await prisma.shipmentTimeline.findMany({
+    // Share milestone names and timestamps only. Never expose internal notes or other consignees.
+    const events = await prisma.shipmentTimeline.findMany({
       where: {
-        aggregateId: id,
-        aggregateType: 'HouseAWB',
-        visibility: { in: ['INTERNAL', 'CUSTOMER'] },
+        OR: [
+          { aggregateId:id,aggregateType:'HouseAWB',visibility:'CUSTOMER' },
+          { aggregateId:id,aggregateType:'HouseAWB',newStatus:'ACCEPTED' },
+          ...(shipment.masterAWBId ? [{aggregateId:shipment.masterAWBId,aggregateType:'MasterAWB',
+            newStatus:{in:['LOADED','MANIFESTED','DEPARTED','IN_TRANSIT','ARRIVED','UNDER_CLEARANCE','RELEASED','WAREHOUSE','STORED']}}] : []),
+        ],
       },
-      orderBy: { createdAt: 'asc' },
-      take: 50,
+      select:{id:true,newStatus:true,eventType:true,createdAt:true},
+      orderBy:{createdAt:'asc'},
     });
-
-    return NextResponse.json({ data: { ...shipment, timeline } });
+    const timeline = events.map(e=>({...e,newStatus:e.newStatus || e.eventType}));
+    const task = await prisma.deliveryTask.findFirst({
+      where:{houseAWBId:id,deletedAt:null,status:{in:['ASSIGNED','STARTED','ARRIVED','DELIVERED','COMPLETED']}},
+      select:{status:true},orderBy:{updatedAt:'desc'}
+    });
+    return NextResponse.json({ data: { ...shipment, workflowStatus:task?.status ?? shipment.workflowStatus, timeline } });
   } catch {
     return NextResponse.json({ error: 'Failed' }, { status: 500 });
   }

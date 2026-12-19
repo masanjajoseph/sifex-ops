@@ -27,22 +27,20 @@ export async function GET() {
 }
 
 const change = z.object({
-  id: z.string().uuid(), from: z.enum(['ASSIGNED','STARTED','ARRIVED']),
-  recipient: z.string().trim().min(2).max(120).optional(),
+  id: z.string().uuid(), from: z.enum(['ASSIGNED','STARTED']),
 }).strict();
 
 export async function PATCH(req: Request) {
   const current = await driver();
   if (!current?.canUpdate) return new Response(null, { status: 403 });
   const input = change.safeParse(await req.json().catch(() => null));
-  if (!input.success || (input.data.from === 'ARRIVED' && !input.data.recipient))
+  if (!input.success)
     return new Response(null, { status: 400 });
-  const { id, from, recipient } = input.data;
+  const { id, from } = input.data;
   const now = new Date();
   const data = {
     ASSIGNED: { status: 'STARTED', startedAt: now },
     STARTED: { status: 'ARRIVED', arrivedAt: now },
-    ARRIVED: { status: 'DELIVERED', deliveredAt: now, recipientName: recipient },
   } as const;
   const changed = await prisma.$transaction(async tx => {
     const result = await tx.deliveryTask.updateMany({
@@ -51,6 +49,12 @@ export async function PATCH(req: Request) {
       data: data[from],
     });
     if (!result.count) return false;
+    const task=await tx.deliveryTask.findUnique({where:{id},select:{houseAWBId:true}});
+    if(task?.houseAWBId) await tx.shipmentTimeline.create({data:{
+      aggregateId:task.houseAWBId,aggregateType:'HouseAWB',eventType:data[from].status,
+      title:from==='ASSIGNED'?'Out for delivery':'Driver arrived',visibility:'CUSTOMER',userId:current.userId,
+      newStatus:from==='ASSIGNED'?'OUT_FOR_DELIVERY':'DRIVER_ARRIVED'
+    }});
     await tx.auditLog.create({ data: { userId: current.userId, entity: 'DeliveryTask', entityId: id,
       action: 'driver.' + data[from].status.toLowerCase(), oldStatus: from, newStatus: data[from].status } });
     return true;

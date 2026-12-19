@@ -69,6 +69,8 @@ const statusOptions = [
 
 export default function BillingPage() {
   const { data: session } = useSession();
+  const [issuing,setIssuing]=useState(false);
+  const [issueError,setIssueError]=useState('');
   const mayPay = session?.user && allowed({ id: session.user.id, roles: session.user.roles ?? [],
     permissions: session.user.permissions ?? [] }, 'billing.payment');
   const router = useRouter();
@@ -137,6 +139,27 @@ export default function BillingPage() {
         <StatCard label="Outstanding" value={`$${stats.totalOutstanding.toLocaleString()}`} icon={<DollarSign className="h-5 w-5" />} />
         <StatCard label="Collected" value={`$${stats.totalCollected.toLocaleString()}`} icon={<Receipt className="h-5 w-5" />} />
       </div>
+      {session?.user?.permissions?.includes('billing.create') && (
+        <details className="rounded-xl border p-4 text-sm">
+          <summary className="cursor-pointer font-semibold">New freight invoice</summary>
+          <p className="my-3">Use the stored HAWB number. Only the recorded air freight will be invoiced.</p>
+          <form className="flex flex-wrap gap-3" onSubmit={async e=>{
+            e.preventDefault();
+            const storedHAWB=new FormData(e.currentTarget).get('storedHAWB');
+            setIssuing(true);setIssueError('');
+            try {
+              const res=await fetch('/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({storedHAWB})});
+              const data=await res.json();
+              if(!res.ok) setIssueError(data.error||'Check your permission.');
+              else router.push('/workspace/billing/'+data.id);
+            }catch{setIssueError('Refresh the invoice list before retrying.')}
+            finally{setIssuing(false)}
+          }}>
+          <input required name="storedHAWB" placeholder="Stored HAWB number" className="rounded-lg border bg-transparent px-3 py-2 sm:w-80"/>
+          <Button type="submit" disabled={issuing}>{issuing?'Saving…':'Issue invoice'}</Button>
+          </form>{issueError&&<p role="alert" className="mt-2 text-red-600">{issueError}</p>}
+        </details>
+      )}
       <FilterBar
         filters={[{
           id: 'status', label: 'Status', options: statusOptions, value: statusFilter,

@@ -81,8 +81,8 @@ public class OperationalReferenceController {
     }
 
     @GetMapping("/api/v2/riders")
-    public ResponseEntity<?> riders(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "50") int limit,
-                                    @RequestParam(required = false) String isActive, Authentication authentication) {
+    public ResponseEntity<?> riders(@RequestParam(name="page", defaultValue = "1") int page, @RequestParam(name="limit", defaultValue = "50") int limit,
+                                    @RequestParam(name="isActive", required = false) String isActive, Authentication authentication) {
         if (principal(authentication) == null) return unauthorized();
         page = Math.max(1, page); limit = Math.min(100, Math.max(1, limit));
         StringBuilder where = new StringBuilder(" where r.deleted_at is null ");
@@ -92,10 +92,19 @@ public class OperationalReferenceController {
         List<Map<String, Object>> items = jdbc.queryForList("""
                 select r.id::text as id, r.user_id::text as "userId", r."vehicleType" as "vehicleType", r.vehicle_reg as "vehicleReg",
                        r.phone, r.is_active as "isActive", r.created_at as "createdAt", r.updated_at as "updatedAt",
-                       jsonb_build_object('id', u.id::text, 'email', u.email, 'firstName', u.first_name, 'lastName', u.last_name,
-                         'phone', u.phone, 'avatar', u.avatar) as user
+                       u.first_name, u.last_name, u.email, u.phone as user_phone, u.avatar
                 from riders r join users u on u.id = r.user_id
                 """ + where + " order by r.created_at desc limit :limit offset :offset", p);
+        for (Map<String,Object> item : items) {
+            Map<String,Object> profile = new LinkedHashMap<>();
+            profile.put("id", item.get("userId"));
+            profile.put("firstName", item.remove("first_name"));
+            profile.put("lastName", item.remove("last_name"));
+            profile.put("email", item.remove("email"));
+            profile.put("phone", item.remove("user_phone"));
+            profile.put("avatar", item.remove("avatar"));
+            item.put("user",profile);
+        }
         return ok(items, Map.of("page", page, "limit", limit, "total", total == null ? 0 : total));
     }
 

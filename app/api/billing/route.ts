@@ -1,3 +1,4 @@
+import { issueFreight } from '@/lib/issue-freight';
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
@@ -65,12 +66,15 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
   const userId = session.user.id;
 
+  const body = await req.json();
+  if (typeof body?.storedHAWB === 'string') {
+    if (!hasPermission(session, 'billing.create')) return apiError(new Error('Forbidden'), 403);
+    return issueFreight(body.storedHAWB, userId);
+  }
   const hasPerm = hasPermission(session, "BILLING:CREATE");
   if (!hasPerm) {
     return apiError(new Error("Forbidden"), 403);
   }
-
-  const body = await req.json();
 
   if (isSpringApiEnabled()) {
     const spring = await springApiFetch(`/api/v2/billing`, {

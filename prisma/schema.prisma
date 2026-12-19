@@ -2360,3 +2360,19 @@ model CashOutflow {
   verifiedAt DateTime? @map("verified_at") @db.Timestamptz(6)
   @@map("cash_outflows")
 }
+
+model DeliveryHandoff {
+  task        String    @id @db.Uuid
+  rider       String    @db.Uuid
+  receiver    String    @db.Uuid
+  shipment    String    @db.Uuid
+  token       String?   @unique @db.Uuid
+  driverPin   String?   @map("driver_pin")
+  receiverPin String?   @map("receiver_pin")
+  expires     DateTime  @db.Timestamptz(6)
+  driverAt    DateTime? @map("driver_at") @db.Timestamptz(6)
+  receiverAt  DateTime? @map("receiver_at") @db.Timestamptz(6)
+  failures    Int       @default(0)
+
+  @@map("delivery_handoffs")
+}

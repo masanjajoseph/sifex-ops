@@ -65,6 +65,17 @@ public class WorkflowService {
             assignHawbsToMaster(entityId, actionMetadata);
         }
 
+        if ("DeliveryTask".equals(entityType) && "ASSIGN_RIDER".equals(action)) {
+            String rider = asString(actionMetadata.get("riderId"));
+            int changed = jdbc.update("""
+                update delivery_tasks t set assigned_rider_id=r.id, assigned_by_id=:actor::uuid, assigned_at=now()
+                from riders r join users u on u.id=r.user_id
+                where t.id=:id::uuid and t.status='WAITING_ASSIGNMENT' and t.deleted_at is null
+                  and r.id=:rider::uuid and r.is_active and r.deleted_at is null
+                  and u.status='ACTIVE' and u.deleted_at is null
+                """,new MapSqlParameterSource("actor",user.userId()).addValue("id",entityId).addValue("rider",rider));
+            if(changed!=1) throw new IllegalArgumentException("Check assignment and active rider.");
+        }
         updateStatus(entityType, entityId, newStatus, newStage, transition.hawbToStatus(), action, state.status());
         String auditId = insertAudit(entityType, entityId, action, transition, state, user, actionMetadata, newStage);
         insertTimeline(entityType, entityId, action, transition, state, user, newStage);

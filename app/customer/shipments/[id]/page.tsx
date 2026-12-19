@@ -1,5 +1,6 @@
 'use client';
 
+import { Handoff } from '@/components/Handoff';
 import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { ArrowLeft, Package, CheckCircle, Clock, FileText, DollarSign, Download } from 'lucide-react';
@@ -80,6 +81,7 @@ export default function CustomerShipmentDetail() {
       </header>
 
       <main className="mx-auto max-w-3xl space-y-6 px-4 py-6">
+        <Handoff key={String(params.id)} id={String(params.id)} customer/>
         <div className="rounded-xl border border-gray-800 bg-gray-900 p-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white">Tracking Progress</h2>

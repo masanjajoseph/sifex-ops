@@ -1,5 +1,6 @@
 'use client';
 
+import { Handoff } from '@/components/Handoff';
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, MapPin, Phone, RefreshCw, Truck } from 'lucide-react';
 
@@ -35,14 +36,14 @@ export default function DriverPortal() {
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
 
-  async function advance(task: Task, recipient?: string) {
+  async function advance(task: Task) {
     setBusy(true);
     try {
       const response = await fetch('/api/driver', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: task.id, from: task.status, recipient }) });
+        body: JSON.stringify({ id: task.id, from: task.status }) });
       await refresh();
       if (!response.ok) setMessage('Update declined. Check your current assignments and permissions.');
-      else if (task.status === 'ARRIVED') setMessage(task.taskNumber + ' marked delivered.');
+
     } catch { setMessage('Update unconfirmed. Reconnect and refresh before trying again.'); }
     finally { setBusy(false); }
   }
@@ -69,14 +70,7 @@ export default function DriverPortal() {
           {task.customerPhone && <a className="flex items-center gap-1" href={'tel:' + task.customerPhone}><Phone size={16}/>Call customer</a>}
           {task.deliveryAddress && <a className="flex items-center gap-1" href={'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(task.deliveryAddress)} target="_blank" rel="noreferrer"><MapPin size={16}/>Open map</a>}
         </div>
-        {canUpdate && <form key={task.status} onSubmit={event => {
-          event.preventDefault();
-          const name = new FormData(event.currentTarget).get('recipient');
-          void advance(task, name ? String(name).trim() : undefined);
-        }}>
-          {task.status === 'ARRIVED' && <label>Received by<input name="recipient" required minLength={2} maxLength={120} pattern=".*\S.*\S.*" className="my-2 w-full rounded-lg border p-3"/></label>}
-          <button disabled={busy} className="w-full rounded-xl bg-[#c90028] p-3 font-semibold text-white disabled:opacity-50">{steps[task.status][1]}</button>
-        </form>}
+        {canUpdate && (task.status==='ARRIVED'?<Handoff id={task.id}/>:<button disabled={busy} onClick={()=>advance(task)} className="w-full rounded-xl bg-[#c90028] p-3 font-semibold text-white disabled:opacity-50">{steps[task.status][1]}</button>)}
       </article>)}
     </section>
   </main>;
