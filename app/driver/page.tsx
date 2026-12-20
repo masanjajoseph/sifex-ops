@@ -1,4 +1,5 @@
 'use client';
+import { NotificationBell } from '@/components/workspace/NotificationBell';
 import { ConnectionNotice } from '@/components/pwa/ConnectionNotice';
 
 import Link from 'next/link';
@@ -23,6 +24,7 @@ type Task = {
 };
 
 export default function DriverPortal() {
+  const [bell,setBell]=useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [canUpdate, setCanUpdate] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -82,7 +84,7 @@ export default function DriverPortal() {
             <ArrowLeft size={16} />
             Workspace
           </Link>
-          <span className="float-right text-sm font-bold tracking-widest">SIFEX</span>
+          <div className="float-right flex items-center gap-2"><span className="text-sm font-bold tracking-widest">SIFEX</span><NotificationBell open={bell} toggle={setBell}/></div>
           <div className="mt-5 flex items-center gap-3">
             <Truck />
             <h1 className="flex-1 text-2xl font-bold">Driver Portal</h1>

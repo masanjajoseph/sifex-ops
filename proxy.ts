@@ -37,7 +37,7 @@ export async function proxy(req: NextRequest) {
   if (path === '/login') return actor ? redirect(req, '/workspace') : NextResponse.next();
   if (!actor) return api
     ? NextResponse.json({ success: false, error: 'Sign in required' }, { status: 401 })
-    : redirect(req, '/login?callbackUrl=' + encodeURIComponent(path));
+    : redirect(req, '/login?callbackUrl=' + encodeURIComponent(path + req.nextUrl.search));
 
   const permitted = api ? canCall(actor, path, req.method, req.nextUrl.searchParams)
     : canOpen(actor, path, req.nextUrl.searchParams);

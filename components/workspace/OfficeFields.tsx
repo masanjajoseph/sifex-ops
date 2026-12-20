@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { localDay } from '@/lib/cash-outflows';
-import { type Action } from '@/lib/staff-workflow';
 
 const titles = {
   employeeId: 'Employee ID',
@@ -156,28 +155,3 @@ export function OfficeFields({ kind }: { kind: string }) {
     </fieldset>
   );
 }
-export function OfficeDetails({ details }: { details?: Record<string, string> }) {
-  if (!details) return null;
-  return (
-    <dl className="my-3 grid grid-cols-2 gap-2">
-      {Object.entries(details).map(([k, v]) =>
-        k in titles && v ? (
-          <div key={k}>
-            <dt className="text-xs text-slate-500">{titles[k as Field]}</dt>
-            <dd className="font-medium">{v}</dd>
-          </div>
-        ) : null
-      )}
-    </dl>
-  );
-}
-export const roles: Partial<Record<Action, string>> = {
-  SUBMIT: 'Prepared by',
-  SUPERVISE: 'Supervisor',
-  APPROVE: 'HR approval',
-  REVIEW: 'Finance manager review',
-  AUTHORIZE: 'Executive approval',
-  SIGN: 'Accountant',
-  PAY: 'Paid by',
-  RECEIVE: 'Received by',
-};

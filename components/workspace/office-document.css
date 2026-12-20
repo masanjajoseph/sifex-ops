@@ -1,0 +1,200 @@
+.office-doc {
+  container-type: inline-size;
+  color: #191724;
+  font:
+    13px/1.45 Arial,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.office-doc .office-sheet {
+  position: relative;
+  isolation: isolate;
+  margin: 1rem auto;
+  padding: 5%;
+  border-block: 1rem solid #b94848;
+  background: white;
+  box-shadow: 0 2px 12px #17122b17;
+  outline: 1px solid #dadada;
+}
+.office-sheet:not(.office-leave)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: center 46% / 74% auto no-repeat url('/sifongo-office.png');
+  opacity: 0.065;
+  z-index: -1;
+  pointer-events: none;
+}
+.office-sheet header,
+.office-tax {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+  font-size: 0.88em;
+}
+.office-sheet header img {
+  width: 32%;
+  max-width: 155px;
+}
+.office-sheet h2 {
+  font:
+    bold 1.45em Georgia,
+    serif;
+  text-align: center;
+  margin: 1em 0;
+}
+.office-sheet h3 {
+  margin: 1rem 0 0.35rem;
+  font-size: 0.9em;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+}
+.office-sheet table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.office-sheet :is(th, td) {
+  border: 1px solid #45434a;
+  text-align: left;
+  padding: 0.48em 0.65em;
+  white-space: pre-wrap;
+}
+.office-sheet th {
+  width: 36%;
+  font-size: 0.86em;
+  text-transform: uppercase;
+}
+.office-sheet tr {
+  break-inside: avoid;
+}
+.office-sheet footer {
+  font-size: 0.78em;
+  margin-top: 2em;
+  border-top: 1px solid #999;
+  padding-top: 0.7em;
+}
+.office-signatures {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 0.4em;
+  margin: 1.25em 0;
+  break-inside: avoid;
+}
+.office-sign {
+  text-align: center;
+  flex: 1;
+  min-width: 0;
+  padding: 0.5em;
+  font-size: 0.9em;
+  break-inside: avoid;
+}
+.office-sign :is(img, .blank) {
+  height: 4em;
+  max-width: 100%;
+  width: 10em;
+  object-fit: contain;
+  display: block;
+  margin: auto;
+  border-bottom: 1px solid #4f4747;
+}
+.office-sign time,
+.office-sign span {
+  font-size: 0.87em;
+}
+.cash-signatures {
+  gap: 0;
+  align-items: stretch;
+  border: 1px solid #35313a;
+}
+.cash-signatures .office-sign + .office-sign {
+  border-left: 1px solid #35313a;
+}
+.office-sheet .office-seal {
+  width: 22%;
+  max-height: 7em;
+  object-fit: contain;
+}
+.office-sheet.office-leave {
+  border: 0;
+}
+.office-leave header {
+  flex-direction: row-reverse;
+}
+.office-leave :is(th, .chosen) {
+  background: #e7e1ef;
+}
+.office-leave h3 {
+  background: #211a2b;
+  color: white;
+  padding: 0.3em 0.55em;
+}
+.office-leave h3:last-of-type {
+  color: #563881;
+  background: white;
+  border-top: 2px solid #563881;
+}
+.leave-option {
+  padding: 0.35em 0.5em;
+  font-size: 0.94em;
+}
+.office-reject {
+  color: #a00;
+  font-weight: bold;
+}
+@container (max-width:460px) {
+  .office-sheet {
+    font-size: 12px;
+  }
+  .office-signatures {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .cash-signatures .office-sign {
+    border: 1px solid #35313a;
+  }
+  .office-sheet .office-seal {
+    width: 90%;
+  }
+}
+@media print {
+  @page {
+    size: A4;
+    margin: 11mm;
+  }
+  body:has(#voucher),
+  body:has(#voucher) :is(div, main, section):has(#voucher) {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+  }
+  body:has(#voucher) :is(header, nav, button):not(#voucher *) {
+    display: none !important;
+  }
+  #voucher {
+    container-type: normal;
+    print-color-adjust: exact;
+    font-size: 10pt;
+  }
+  #voucher .office-sheet {
+    box-shadow: none;
+    margin: 0;
+    outline: 0;
+    padding: 6mm;
+    break-after: page;
+  }
+  #voucher .office-sheet:last-child {
+    break-after: auto;
+  }
+  #voucher .office-sheet header img {
+    max-height: 15mm;
+    object-fit: contain;
+  }
+}

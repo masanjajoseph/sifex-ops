@@ -1,11 +1,11 @@
 "use client";
 
+import {NotificationBell} from './NotificationBell';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
-  Bell,
   Search,
   ChevronDown,
   LogOut,
@@ -226,24 +226,7 @@ export function TopNavbar() {
       <div className="ml-auto flex items-center gap-2">
         <ThemeToggle />
 
-        <div className="relative">
-          <button
-            onClick={() => { setNotifOpen(!notifOpen); setProfileOpen(false); }}
-            className="relative p-1.5 rounded-md text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
-            aria-label="Notifications"
-          >
-            <Bell className="w-5 h-5" />
-            <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full" />
-          </button>
-          {notifOpen && (
-            <div className="absolute right-0 top-full mt-2 w-80 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-lg z-50 p-4">
-              <p className="text-sm font-medium text-gray-900 dark:text-white mb-3">Notifications</p>
-              <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-4">
-                No new notifications
-              </p>
-            </div>
-          )}
-        </div>
+        <NotificationBell open={notifOpen} toggle={value=>{setNotifOpen(value);if(value)setProfileOpen(false)}} />
 
         <div className="relative">
           <button
@@ -290,6 +273,13 @@ export function TopNavbar() {
                       await clearOfflineData();
                     } catch {
                       // Sign out even if local cleanup fails.
+                    }
+                    try {
+                      const registration = await navigator.serviceWorker?.getRegistration();
+                      const sub = await registration?.pushManager?.getSubscription();
+                      if (sub) await sub.unsubscribe();
+                    } catch {
+                      // The worker checks the authenticated session before displaying any alert.
                     }
                     window.location.href = '/api/signout';
                   }}

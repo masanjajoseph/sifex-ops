@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useSigningPin } from '@/components/ui/SigningPin';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useCallback, useRef, useEffect, useState, type FormEvent } from 'react';
 import {
   Banknote,
   CalendarDays,
@@ -12,7 +13,8 @@ import {
   RefreshCw,
   Wallet,
 } from 'lucide-react';
-import { OfficeFields, OfficeDetails, roles } from './OfficeFields';
+import { OfficeDocument } from './OfficeDocument';
+import { OfficeFields } from './OfficeFields';
 import { useSession } from 'next-auth/react';
 import { Expenses } from './Expenses';
 import { Button } from '@/components/ui/button';
@@ -126,7 +128,25 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
     window.addEventListener('online', reload);
     return () => window.removeEventListener('online', reload);
   }, [load]);
+  function clearLink() {
+    if (new URLSearchParams(location.search).has('request'))
+      window.history.replaceState(null, '', location.pathname);
+  }
+  const requestParam = useSearchParams().get('request');
+  const currentOpen = useRef(0);
+  useEffect(() => {
+    if (requestParam) {
+      setExpenses(false);
+      setMessage('');
+      void open(requestParam);
+    }
+    return () => {
+      currentOpen.current++;
+    };
+  }, [requestParam, scope]);
   async function open(id: string) {
+    const version = ++currentOpen.current;
+    if (!/^[a-f0-9-]{36}$/i.test(id)) return setError('Invalid request reference.');
     setBusy(true);
     setAction(null);
     setKind(null);
@@ -135,11 +155,12 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
     try {
       const r = await fetch(url + '&id=' + id, { cache: 'no-store' });
       if (!r.ok) throw Error();
-      setSelected(await r.json());
+      const record = await r.json();
+      if (version === currentOpen.current) setSelected(record);
     } catch {
-      setError('Could not open request. Refresh the list.');
+      if (version === currentOpen.current) setError('Could not open request. Check your permissions.');
     } finally {
-      setBusy(false);
+      if (version === currentOpen.current) setBusy(false);
     }
   }
   async function sign(e: FormEvent<HTMLFormElement>) {
@@ -199,6 +220,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
         try {
           sessionStorage.removeItem(draftKey);
         } catch {}
+      window.dispatchEvent(new Event('sifex-inbox-change'));
       setMessage(kind ? 'Request signed and submitted.' : 'Signature recorded.');
       setFilter('');
       setQuery('');
@@ -236,11 +258,6 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
   return (
     <main className="space-y-5 text-sm text-slate-900 dark:text-slate-100">
       {dialog}
-      <style>
-        {
-          '@media print{body *{visibility:hidden} #voucher,#voucher *{visibility:visible}#voucher{position:absolute;inset:0;width:100%;color:black;background:white;border:0}#voucher img{max-height:70px}}'
-        }
-      </style>
       <div className="print:hidden">
         <PageHeader
           title={names[scope]}
@@ -292,6 +309,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
                 disabled={busy}
                 onClick={() => {
                   setSelected(null);
+                  clearLink();
                   setKind(k);
                   setAction(null);
                   setMessage('');
@@ -375,6 +393,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
               disabled={busy}
               className="mb-4 text-blue-600 print:hidden"
               onClick={() => {
+                clearLink();
                 setKind(null);
                 setSelected(null);
                 setAction(null);
@@ -498,81 +517,15 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
           )}
           {selected && (
             <>
-              <article id="voucher" className="space-y-4 break-words">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-red-700">SIFEX · #{ref(selected)}</span>
-                  <button
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1 print:hidden"
-                  >
-                    <Printer className="size-4" />
-                    Print
-                  </button>
-                </div>
-                <div className="border-b border-rose-600 pb-3 text-xs">
-                  <strong>SIFONGO FREIGHT AND LOGISTICS COMPANY LIMITED</strong>
-                  <p>
-                    P.O. Box 76992 · Kipawa Street, Plot 236 · Zackem Plaza, 1st Floor · Ilala, Dar es Salaam
-                  </p>
-                  <p>+255 753 667 765 · info@sifongo.co.tz · www.sifongo.co.tz</p>
-                  {selected.kind === 'PETTY_CASH' && <p>TIN 136-642-626 · VRN 40-030176-U</p>}
-                </div>
-                <h2 className="text-xl font-semibold">{kinds[selected.kind]}</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
                 <Badge status={selected.status} />
-                <div className="rounded-xl bg-slate-100 p-4 dark:bg-slate-800 print:bg-white">
-                  <OfficeDetails details={selected.history?.[0]?.details} />
-                  <strong>
-                    {selected.kind === 'PETTY_CASH' ? 'To · ' : 'Employee · '}
-                    {selected.requester}
-                  </strong>{' '}
-                  · {new Date(selected.createdAt).toLocaleDateString('en-GB')}
-                  <p className="mt-2 text-lg font-semibold">
-                    {selected.category && selected.category + ' · '}
-                    {summary(selected)}
-                  </p>
-                  <p className="mt-2 whitespace-pre-wrap">{selected.purpose}</p>
-                  {selected.repayment && (
-                    <p className="mt-2">
-                      {selected.kind === 'LOAN' ? 'Repayment' : 'Salary month'} · {selected.repayment}
-                    </p>
-                  )}
-                  {selected.method && (
-                    <p className="mt-2">
-                      {methods[selected.method]} · {selected.reference}
-                    </p>
-                  )}
-                </div>
-                <h3 className="font-semibold">Signatures & decisions</h3>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {selected.history?.map((h) => (
-                    <div
-                      key={h.action}
-                      className="break-inside-avoid rounded-xl border p-3 dark:border-gray-700"
-                    >
-                      <strong>{roles[h.action] || labels[h.action]}</strong>
-                      {h.action === 'APPROVE' && <OfficeDetails details={h.details} />}
-                      <p>{h.name}</p>
-                      <p className="text-xs">{new Date(h.at).toLocaleString('en-GB')}</p>
-                      {h.note && <p className="my-2">{h.note}</p>}
-                      <img
-                        src={h.image}
-                        alt={'Signature of ' + h.name}
-                        className="mt-2 h-16 w-full border-b border-[#d00020] bg-white object-contain"
-                      />
-                    </div>
-                  ))}
-                  {selected.seal && (
-                    <div className="rounded-xl border p-3">
-                      <strong>Company stamp</strong>
-                      <img
-                        className="h-24 w-full bg-white object-contain"
-                        src={selected.seal}
-                        alt="Company stamp"
-                      />
-                    </div>
-                  )}
-                </div>
-              </article>
+                <Button variant="outline" onClick={() => window.print()}>
+                  <Printer size={16} />
+                  Print
+                </Button>
+              </div>
+              <OfficeDocument r={selected} />
+
               <div className="mt-5 flex flex-wrap gap-3 print:hidden">
                 {selected.actions.map((a) => (
                   <Button

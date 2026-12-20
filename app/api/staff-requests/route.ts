@@ -1,3 +1,6 @@
+import { after } from 'next/server';
+import { createAlerts } from '@/lib/staff-alerts';
+import { deliverAlerts } from '@/lib/staff-push';
 import { localDay, sources } from '@/lib/cash-outflows';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -201,6 +204,11 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const user = (await auth())?.user;
   if (!user?.id) return fail('Sign in required', 401);
+  if (
+    req.headers.get('sec-fetch-site') === 'cross-site' ||
+    !req.headers.get('content-type')?.startsWith('application/json')
+  )
+    return fail('Access denied', 403);
   const parsed = command.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return fail('Check the required fields, dates, amount and four-digit PIN.');
   const data = parsed.data,
@@ -208,7 +216,8 @@ export async function POST(req: Request) {
   if ((data.action === 'EXPENSE' || data.action === 'SETTLE') && !user.permissions?.includes('finance.pay'))
     return fail('Accountant permission required.', 403);
   try {
-    return await prisma.$transaction(
+    let alertIds: string[] = [];
+    const result = await prisma.$transaction(
       async (tx) => {
         // Serialize PIN attempts and concurrent submissions by the same employee.
         await tx.$queryRaw`SELECT user_id FROM staff_mfa WHERE user_id=${id}::uuid FOR UPDATE`;
@@ -218,9 +227,25 @@ export async function POST(req: Request) {
           return fail('Too many attempts. Wait five minutes.', 429);
         const actor = await tx.user.findFirst({
           where: { id, status: 'ACTIVE', deletedAt: null },
-          select: { signatureImage: true, signaturePin: true, firstName: true, lastName: true },
+          select: {
+            signatureImage: true,
+            signaturePin: true,
+            firstName: true,
+            lastName: true,
+            userRoles: {
+              select: {
+                role: { select: { rolePermissions: { select: { permission: { select: { code: true } } } } } },
+              },
+            },
+          },
         });
-        if (!actor?.signatureImage || !actor.signaturePin)
+        if (!actor) return fail('Inactive staff account.', 403);
+        // Any active staff member can apply for themselves. Privileged actions require
+        // current server-side grants, never a caller-provided role, owner or status.
+        const grants = actor.userRoles.flatMap((r) => r.role.rolePermissions.map((p) => p.permission.code));
+        if ((data.action === 'EXPENSE' || data.action === 'SETTLE') && !grants.includes('finance.pay'))
+          return fail('Accountant permission required.', 403);
+        if (!actor.signatureImage || !actor.signaturePin)
           return fail('Set your signature image and PIN in My settings first.');
         if (!(await compare(data.pin, actor.signaturePin))) {
           const attempts = factor.pinFailures + 1;
@@ -349,7 +374,7 @@ export async function POST(req: Request) {
           await tx.$queryRaw`SELECT id FROM staff_requests WHERE id=${data.id}::uuid FOR UPDATE`;
           const row = await tx.staffRequest.findUnique({ where: { id: data.id } });
           if (!row) return fail('Request not found', 404);
-          const gate = decision(row, id, user.permissions || []);
+          const gate = decision(row, id, grants);
           if (!gate?.actions.includes(data.action))
             return fail('This action is not available to you at this stage.', 403);
           oldStatus = row.status;
@@ -362,7 +387,7 @@ export async function POST(req: Request) {
             where: { id: row.id },
             data: {
               status: data.action === 'REJECT' ? 'REJECTED' : gate.next,
-              history: [...history, entry] as Prisma.InputJsonArray,
+              history: [...history, { ...entry, stage: row.status }] as Prisma.InputJsonArray,
               ...(seal ? { seal: seal.image } : {}),
               ...(data.action === 'PAY' ? { reference: data.reference, method: data.method } : {}),
             },
@@ -397,10 +422,20 @@ export async function POST(req: Request) {
             metadata: { kind: record.kind },
           },
         });
+        alertIds = await createAlerts(tx, record);
         return reply({ id: record.id, status: record.status }, data.action === 'SUBMIT' ? 201 : 200);
       },
       { timeout: 15000 }
     );
+    if (result.ok && alertIds.length)
+      after(async () => {
+        try {
+          await deliverAlerts(alertIds);
+        } catch {
+          console.warn('Staff push unavailable. Inbox alerts saved.');
+        }
+      });
+    return result;
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
       return fail('Payment reference already recorded.', 409);

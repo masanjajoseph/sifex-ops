@@ -65,6 +65,7 @@
     "sharp": "^0.34.5",
     "tailwind-merge": "^3.6.0",
     "tsx": "^4.23.15",
+    "web-push": "^3.6.7",
     "zod": "^4.4.3",
     "zustand": "^5.0.13"
   },
@@ -81,6 +82,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/twilio": "^3.19.2",
+    "@types/web-push": "^3.6.4",
     "autoprefixer": "^10.5.0",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",

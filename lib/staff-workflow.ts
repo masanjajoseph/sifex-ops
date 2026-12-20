@@ -32,6 +32,7 @@ export const methods = { CHEQUE: 'Cheque', CASH: 'Cash', MOBILE: 'Mobile money',
 export type Action = keyof typeof labels;
 export type Entry = {
   details?: Record<string, string>;
+  stage?: keyof typeof stages;
   actor: string;
   name: string;
   action: Action;
@@ -88,4 +89,8 @@ export function transition(
     actions: (action === 'RECEIVE' || action === 'PAY' ? [action] : [action, 'REJECT']) as Action[],
     next,
   };
+}
+
+export function nextPermission(stage: keyof typeof stages) {
+  return rules[stage]?.[2];
 }

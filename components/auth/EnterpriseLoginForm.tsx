@@ -72,6 +72,11 @@ export function EnterpriseLoginForm() {
       } catch {
         await clearOfflineData();
       }
+      const callback = new URLSearchParams(location.search).get("callbackUrl");
+      if (callback && /^\/workspace\/(staff|hr|finance)\?request=[a-f0-9-]{36}$/i.test(callback)) {
+        router.replace(callback);
+        return;
+      }
       router.replace(user.permissions?.includes("driver.view") &&
         (new URLSearchParams(location.search).get("callbackUrl") === "/driver" || user.roles?.includes("RIDER"))
         ? "/driver" : "/workspace");

@@ -137,6 +137,7 @@ enum CustomsStatus {
 // ============================================
 
 model User {
+  pushSubscriptions StaffPushSubscription[]
   staffMfa StaffMfa?
   id            String     @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
   email         String     @unique
@@ -2375,4 +2376,15 @@ model DeliveryHandoff {
   failures    Int       @default(0)
 
   @@map("delivery_handoffs")
+}
+
+model StaffPushSubscription {
+  endpoint  String @id
+  userId    String @map("user_id") @db.Uuid
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  p256dh    String
+  auth      String
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
+  @@index([userId], map: "staff_push_user")
+  @@map("staff_push_subscriptions")
 }

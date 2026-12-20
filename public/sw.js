@@ -193,3 +193,34 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(cacheFirstAsset(request));
   }
 });
+
+// A push carries only a notification ID. Retrieve the title and safe destination
+// under the current session so a shared browser never displays another inbox.
+self.addEventListener("push", event => {
+  event.waitUntil((async () => {
+    const id = event.data?.json()?.id;
+    if (!/^[a-f0-9-]{36}$/i.test(id)) return;
+    const response = await fetch("/api/notifications/push?notice="+id, {credentials:"include",cache:"no-store"});
+    if(!response.ok) return;
+    const {deepLink, title} = await response.json();
+    if(!/^\/workspace\/(hr|finance|staff)\?request=[a-f0-9-]{36}$/i.test(deepLink)) return;
+    await self.registration.showNotification("Sifex", {
+      body:title, icon:"/pwa/icon-192.png", tag:deepLink, data:{deepLink,id}
+    });
+    const tabs=await self.clients.matchAll({type:"window",includeUncontrolled:true});
+    tabs.forEach(tab=>tab.postMessage({type:"SIFEX_INBOX"}));
+  })());
+});
+
+self.addEventListener("notificationclick",event=>{
+  event.notification.close();
+  const {id,deepLink}=event.notification.data||{};
+  if(!/^\/workspace\/(hr|finance|staff)\?request=[a-f0-9-]{36}$/i.test(deepLink))return;
+  event.waitUntil((async()=>{
+    const tabs=await self.clients.matchAll({type:"window",includeUncontrolled:true});
+    const tab=tabs.find(c=>new URL(c.url).pathname.startsWith('/workspace/'));
+    if(tab){await tab.focus();tab.postMessage({type:'SIFEX_OPEN',deepLink,id})}
+    else await self.clients.openWindow(deepLink);
+    if(/^[a-f0-9-]{36}$/i.test(id))await fetch('/api/notifications/'+id,{method:'PATCH',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({markRead:true})}).catch(()=>{});
+  })());
+});
