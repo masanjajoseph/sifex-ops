@@ -1,9 +1,6 @@
 import NextAuth, { type Session } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import { PrismaAdapter } from "@auth/prisma-adapter";
-import { prisma } from "@/lib/prisma";
-import { verifyMfa } from "@/lib/staff-mfa";
-import { compare } from "bcryptjs";
+import { springApiFetch } from "./spring-api";
 import { z } from "zod";
 
 const loginSchema = z.object({
@@ -22,7 +19,6 @@ const {
   // Self-hosted deployments sit behind a reverse proxy that terminates TLS,
   // so Auth.js must trust the forwarded host or every auth request 500s.
   trustHost: true,
-  adapter: PrismaAdapter(prisma),
   session: {
     strategy: "jwt",
     maxAge: 8 * 60 * 60,
@@ -41,62 +37,26 @@ const {
       async authorize(credentials) {
         const validated = loginSchema.safeParse(credentials);
         if (!validated.success) {
-          console.log("[auth] authorize: invalid credentials schema");
           return null;
         }
 
-        const { email, password } = validated.data;
-
-        const user = await prisma.user.findUnique({
-          where: { email },
-          select: {
-            id: true,
-            password: true,
-            status: true,
-            deletedAt: true,
-            branchId: true,
-            userRoles: {
-              select: {
-                role: { select: { code: true } },
-              },
-              take: 1,
-            },
-          },
+        const result = await springApiFetch("/api/v2/auth/login", {
+          method: "POST",
+          body: JSON.stringify(validated.data),
         });
-
-        if (!user || user.status !== "ACTIVE" || user.deletedAt) {
-          console.log("[auth] authorize: user not found or disabled", email);
-          return null;
-        }
-
-        const isValid = await compare(password, user.password);
-        if (!isValid) {
-          console.log("[auth] authorize: invalid password", email);
-          return null;
-        }
-
-        if (!(await verifyMfa(user.id, validated.data.code))) return null;
-
-        await prisma.user.update({
-          where: { id: user.id },
-          data: { lastLoginAt: new Date() },
-        });
-
-        console.log("[auth] authorize: success", user.id);
-
+        if (result.status !== 200 || !result.data?.data?.userId) return null;
+        const account = result.data.data;
         return {
-          id: user.id,
-          email,
-          role: user.userRoles[0]?.role.code ?? null,
-          branchId: user.branchId,
+          id: account.userId,
+          email: account.email,
+          role: account.roles[0] ?? null,
+          branchId: account.branchId,
         };
       },
     }),
   ],
   callbacks: {
-    async jwt({ token, user, trigger }) {
-      console.log("[auth] jwt callback start", { hasUser: !!user, trigger });
-
+    async jwt({ token, user }) {
       if (user) {
         token.mfa = true;
         token.email = user.email;
@@ -106,51 +66,23 @@ const {
       }
 
       if (token.mfa !== true || !token.sub) return null;
-      const dbUser = await prisma.user.findUnique({
-        where: { id: token.sub as string },
-        select: {
-          email: true,
-          firstName: true,
-          lastName: true,
-          avatar: true,
-          branchId: true,
-          departmentId: true,
-          status: true,
-          deletedAt: true,
-          passwordResetRequired: true,
-          position: { select: { name: true } },
-          userRoles: {
-            select: {
-              role: {
-                select: {
-                  code: true,
-                  rolePermissions: { select: { permission: { select: { code: true } } } },
-                },
-              },
-            },
-          },
-          userStations: { select: { stationId: true } },
-        },
+      const { status, data: profile } = await springApiFetch("/api/v2/auth/profile", {
+        user: { id: token.sub },
       });
-      if (!dbUser || dbUser.deletedAt || dbUser.status !== "ACTIVE") return null;
-      const permSet = new Set<string>();
-      for (const ur of dbUser.userRoles) {
-        for (const rp of ur.role.rolePermissions) permSet.add(rp.permission.code);
-      }
-      token.email = dbUser.email;
-      token.name = `${dbUser.firstName} ${dbUser.lastName}`.trim();
-      token.picture = dbUser.avatar;
-      token.roles = dbUser.userRoles.map((ur) => ur.role.code);
-      token.permissions = Array.from(permSet);
-      token.stations = dbUser.userStations.map((us) => us.stationId);
-      token.branchId = dbUser.branchId;
-      token.departmentId = dbUser.departmentId;
-      token.status = dbUser.status;
-      token.passwordResetRequired = dbUser.passwordResetRequired;
-      token.positionName = dbUser.position?.name ?? null;
+      if (status !== 200 || profile?.id !== token.sub) return null;
+      token.email = profile.email;
+      token.name = profile.name;
+      token.picture = profile.avatar;
+      token.roles = profile.roles;
+      token.permissions = profile.permissions;
+      token.stations = profile.stations;
+      token.branchId = profile.branchId;
+      token.departmentId = profile.departmentId;
+      token.status = profile.status;
+      token.passwordResetRequired = profile.passwordResetRequired;
+      token.positionName = profile.position;
       token.permissionsFetchedAt = Date.now();
 
-      console.log("[auth] jwt callback end");
       return token;
     },
     async session({ session, token }) {

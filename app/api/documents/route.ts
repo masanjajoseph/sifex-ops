@@ -1,124 +1,47 @@
-import { NextRequest } from "next/server";
+import { staffRoute } from "@/lib/staff-route";
 import { auth } from "@/lib/auth";
-import { apiSuccess, apiError, withErrorHandler, AppError } from "@/lib/errors";
-import { generateDocument, generateDocumentWithPdf, getDocumentsForEntity, getDocumentStats, getDocumentsByType, getDocumentById, signDocument, createDocumentVersion } from "@/lib/document-engine";
-import { prisma } from "@/lib/prisma";
+import { springApiFetch } from "@/lib/spring-api";
 
-export const dynamic = "force-dynamic";
+export const GET = staffRoute("documents");
+const DOCUMENT_SERIALIZERS: Record<string, (data: any) => Buffer | Promise<Buffer>> = {
+  HAWB: async (data) =>
+    Buffer.from(
+      `HAWB: ${data.houseAWBNumber}\nShipper: ${data.shipperName}\nReceiver: ${data.receiverName}`
+    ),
+  MAWB: async (data) =>
+    Buffer.from(
+      `MAWB: ${data.awbNumber}\nOrigin: ${data.originStation}\nDestination: ${data.destinationStation}`
+    ),
+  CUSTOMER_INVOICE: async (data) =>
+    Buffer.from(`INVOICE: ${data.invoiceNumber}\nAmount: ${data.amount} ${data.currency}`),
+  RECEIPT: async (data) =>
+    Buffer.from(`RECEIPT: ${data.receiptNumber}\nAmount: ${data.amount} ${data.currency}`),
+  DELIVERY_NOTE: async (data) =>
+    Buffer.from(`DELIVERY NOTE: ${data.deliveryNoteNumber}\nCustomer: ${data.customerName}`),
+  PROOF_OF_DELIVERY: async (data) =>
+    Buffer.from(`POD: ${data.podNumber}\nSigned by: ${data.signedBy}`),
+  CARGO_LABEL: async (data) =>
+    Buffer.from(`LABEL: ${data.trackingNumber}\nPieces: ${data.pieces}\nWeight: ${data.weight}`),
+  BARCODE_LABEL: async (data) => Buffer.from(`BARCODE: ${data.barcodeData}`),
+  QR_LABEL: async (data) => Buffer.from(`QR: ${data.qrData}`),
+};
 
-export const GET = withErrorHandler(async (req: NextRequest) => {
-  const session = await auth();
-  if (!session?.user) return apiError(new Error("Unauthorized"), 401);
-
-  const { searchParams } = new URL(req.url);
-  const entityType = searchParams.get("entityType");
-  const entityId = searchParams.get("entityId");
-  const documentType = searchParams.get("documentType") || undefined;
-  const scope = searchParams.get("scope");
-  const id = searchParams.get("id");
-  const cursor = searchParams.get("cursor");
-  const limit = parseInt(searchParams.get("limit") || "20");
-
-  if (id) {
-    const doc = await getDocumentById(id);
-    return apiSuccess(doc);
-  }
-
-  if (scope === "stats") {
-    const stats = await getDocumentStats();
-    return apiSuccess(stats);
-  }
-
-  if (scope === "templates") {
-    const templates = await prisma.documentTemplate.findMany({
-      where: { deletedAt: null },
-      orderBy: { name: "asc" },
-    });
-    return apiSuccess(templates);
-  }
-
-  if (entityType && entityId) {
-    const documents = await getDocumentsForEntity(entityType, entityId, documentType);
-    return apiSuccess(documents);
-  }
-
-  if (documentType) {
-    const result = await getDocumentsByType(documentType, limit);
-    return apiSuccess(result);
-  }
-
-  const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
-  const limit2 = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "20")));
-  const status = searchParams.get("status") || undefined;
-
-  const where: any = { deletedAt: null };
-  if (documentType) where.documentType = documentType;
-  if (status) where.status = status;
-
-  const [documents, total] = await Promise.all([
-    prisma.document.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      skip: cursor ? 0 : (page - 1) * limit2,
-      take: limit2,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      include: {
-        generatedBy: { select: { id: true, firstName: true, lastName: true } },
-        signedBy: { select: { id: true, firstName: true, lastName: true } },
-      },
-    }),
-    prisma.document.count({ where }),
-  ]);
-
-  const hasMore = documents.length > limit2;
-  const data = hasMore ? documents.slice(0, limit2) : documents;
-
-  return apiSuccess({
-    documents: data,
-    total,
-    hasMore,
-    nextCursor: hasMore && data.length > 0 ? data[data.length - 1].id : undefined,
-  });
-});
-
-export const POST = withErrorHandler(async (req: NextRequest) => {
-  const session = await auth();
-  if (!session?.user) return apiError(new Error("Unauthorized"), 401);
-
+export async function POST(req: Request) {
+  const user = (await auth())?.user;
+  if (!user?.id) return Response.json({}, { status: 401 });
   const body = await req.json();
-  const { action } = body;
-
-  if (action === "generate") {
-    const docId = body.generatePdf
-      ? await generateDocumentWithPdf(
-          body.documentType,
-          body.entityType,
-          body.entityId,
-          body.entityNumber,
-          session.user.id!,
-          body.contentData,
-        )
-      : await generateDocument(
-          body.documentType,
-          body.entityType,
-          body.entityId,
-          body.entityNumber,
-          session.user.id!,
-          body.templateCode,
-          body.contentData,
-        );
-    return apiSuccess({ id: docId }, 201);
+  if (
+    body.action === "generate" &&
+    body.generatePdf &&
+    Object.hasOwn(DOCUMENT_SERIALIZERS, body.documentType)
+  ) {
+    const content = await DOCUMENT_SERIALIZERS[body.documentType](body.contentData || {});
+    body.contentData = { ...body.contentData, pdfContent: content.toString("base64") };
   }
-
-  if (action === "sign" && body.documentId) {
-    await signDocument(body.documentId, session.user.id!, body.signature);
-    return apiSuccess({ success: true });
-  }
-
-  if (action === "newVersion" && body.documentId) {
-    await createDocumentVersion(body.documentId, body.contentData || {}, session.user.id!);
-    return apiSuccess({ success: true });
-  }
-
-  return apiError(new AppError("Invalid action", 400, "VALIDATION_ERROR"));
-});
+  const { status, data } = await springApiFetch("/api/v2/documents", {
+    method: "POST",
+    user,
+    body: JSON.stringify(body),
+  });
+  return Response.json(data, { status });
+}

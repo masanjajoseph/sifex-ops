@@ -1,11 +1,18 @@
-import { prisma } from "@/lib/prisma";
+import { internalApi } from "@/lib/internal-api";
 import { logger } from "@/lib/logger";
 
 export type AuditAction =
-  | "CREATE" | "UPDATE" | "DELETE"
-  | "LOGIN" | "LOGOUT" | "LOGIN_FAILED"
-  | "PASSWORD_RESET" | "PERMISSION_CHANGE"
-  | "APPROVE" | "REJECT" | "EXPORT";
+  | "CREATE"
+  | "UPDATE"
+  | "DELETE"
+  | "LOGIN"
+  | "LOGOUT"
+  | "LOGIN_FAILED"
+  | "PASSWORD_RESET"
+  | "PERMISSION_CHANGE"
+  | "APPROVE"
+  | "REJECT"
+  | "EXPORT";
 
 export interface AuditParams {
   userId: string;
@@ -28,13 +35,15 @@ export interface AuditParams {
  * client and an interactive-transaction client satisfy this, so audit writes
  * can participate in the same transaction as the workflow transition.
  */
-type AuditClient = Pick<typeof prisma, "auditLog">;
+type AuditClient = Pick<import("@prisma/client").PrismaClient, "auditLog">;
 
-export async function createAuditLog(
-  params: AuditParams,
-  client?: AuditClient,
-): Promise<void> {
-  const db = client ?? prisma;
+export async function createAuditLog(params: AuditParams, client?: AuditClient): Promise<void> {
+  if (!client) {
+    const { status } = await internalApi("/internal/audit", params);
+    if (status !== 200) logger.error("Audit unavailable", undefined, "AuditService");
+    return;
+  }
+  const db = client;
   try {
     await db.auditLog.create({
       data: {
@@ -67,17 +76,4 @@ export function extractRequestMeta(req: Request) {
       undefined,
     userAgent: req.headers.get("user-agent") ?? undefined,
   };
-}
-
-/** Purge audit logs older than retentionDays (default 90) */
-export async function purgeOldAuditLogs(retentionDays = 90): Promise<number> {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - retentionDays);
-
-  const { count } = await prisma.auditLog.deleteMany({
-    where: { createdAt: { lt: cutoff } },
-  });
-
-  logger.info(`Purged ${count} audit logs older than ${retentionDays} days`, undefined, "AuditService");
-  return count;
 }

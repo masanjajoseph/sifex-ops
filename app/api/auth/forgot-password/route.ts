@@ -1,8 +1,8 @@
 import { allowAuthRequest } from "@/lib/auth-request-limit";
 import { after, NextRequest, NextResponse } from "next/server";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
-import { prisma } from "@/lib/prisma";
-import { createPasswordResetToken } from "@/lib/auth-utils";
+import { internalApi } from "@/lib/internal-api";
+
 import { sendEmail, passwordResetEmailTemplate } from "@/lib/email";
 
 export const dynamic = "force-dynamic";
@@ -15,25 +15,27 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   const address = email.trim();
-  if (!(await allowAuthRequest(req, 'reset:' + address))) {
-    return NextResponse.json({ error: 'Too many requests. Try again in 10 minutes.' }, { status: 429 });
+  if (!(await allowAuthRequest(req, "reset:" + address))) {
+    return NextResponse.json(
+      { error: "Too many requests. Try again in 10 minutes." },
+      { status: 429 }
+    );
   }
   after(async () => {
     try {
-      const user = await prisma.user.findUnique({
-        where: { email: address, deletedAt: null, status: 'ACTIVE' }, select: { email: true },
-      });
-      if (!user) return;
-      const token = await createPasswordResetToken(user.email);
-      const baseUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.AUTH_URL || "http://localhost:3000";
+      const { data } = await internalApi("/internal/password/request", { email: address });
+      const token = data?.token;
+      if (!token) return;
+      const baseUrl =
+        process.env.NEXT_PUBLIC_APP_URL || process.env.AUTH_URL || "http://localhost:3000";
       const resetUrl = `${baseUrl}/reset-password?token=${token}`;
       await sendEmail({
-        to: user.email,
+        to: address,
         subject: "Reset Your Sifex Password",
         html: passwordResetEmailTemplate({ resetUrl }),
       });
     } catch {
-      console.error('[auth] Password reset delivery failed');
+      console.error("[auth] Password reset delivery failed");
     }
   });
 

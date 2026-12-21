@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { internalApi } from "@/lib/internal-api";
 import { verifySignature } from "@/lib/tcra/signing";
 import { createTcraClient } from "@/lib/tcra/client";
 import { toTcraTimestamp } from "@/lib/tcra/time";
@@ -29,11 +28,11 @@ export async function POST(request: NextRequest) {
 
     // The callback is reconciliation only — log it so a missing "found" count
     // can never be mistaken for a delivery failure.
-    const preview = body.length > 500 ? `${body.slice(0, 500)}…` : body;
 
-    const signature = request.headers.get("Authorization") ?? request.headers.get("signature") ?? "";
+    const signature =
+      request.headers.get("Authorization") ?? request.headers.get("signature") ?? "";
     const sigValue = signature.replace(/^Signature\s*/i, "");
-    if (sigValue) {
+    if (sigValue || REQUIRE_CALLBACK_SIGNATURE) {
       let valid = false;
       try {
         valid = await verifySignature(body, sigValue);
@@ -71,12 +70,15 @@ export async function POST(request: NextRequest) {
               ? { msgId: entry }
               : { msgId: (entry as { msgId?: unknown })?.msgId }
           )
-          .filter((entry): entry is { msgId: string } => typeof entry.msgId === "string" && entry.msgId.length > 0)
+          .filter(
+            (entry): entry is { msgId: string } =>
+              typeof entry.msgId === "string" && entry.msgId.length > 0
+          )
       : [];
     const missingCount = missingMsgIds.length;
     const callbackMsgId = msgInfo?.callbackMsgId ?? "-";
     console.info(
-      `[tcra:callback] msgId=${msgInfo?.msgId ?? "-"} op=${msgInfo?.operationCode ?? "-"} callbackMsgId=${callbackMsgId} missing=${missingCount} body=${preview}`,
+      `[tcra:callback] msgId=${msgInfo?.msgId ?? "-"} op=${msgInfo?.operationCode ?? "-"} callbackMsgId=${callbackMsgId} missing=${missingCount}`
     );
 
     let resent = 0;
@@ -86,17 +88,9 @@ export async function POST(request: NextRequest) {
     for (const item of missingMsgIds) {
       // The events we sent live in the outbox, not in the tracking timeline.
       // Look in both tracking events and revenue batches.
-      const row = await prisma.tcraOutbox.findFirst({
-        where: {
-          status: "SENT",
-          OR: [
-            { payload: { path: ["eventsList"], array_contains: [{ msgInfo: { msgId: item.msgId } }] } },
-            { payload: { path: ["revenueList"], array_contains: [{ msgInfo: { msgId: item.msgId } }] } },
-          ],
-        },
-        select: { id: true, payload: true },
-      });
-
+      const lookup = await internalApi("/internal/providers/missing", { msgId: item.msgId });
+      if (lookup.status !== 200) throw Error("Outbox unavailable");
+      const row = lookup.data[0];
       if (!row) {
         notFound += 1;
         console.warn(`[tcra:callback] msgId not in outbox: ${item.msgId}`);
@@ -129,22 +123,16 @@ export async function POST(request: NextRequest) {
 
         // Persist the resend result so the monitor shows the latest delivery
         // attempt rather than the original one.
-        await prisma.tcraOutbox
-          .update({
-            where: { id: row.id },
-            data: {
-              response: response as unknown as Prisma.InputJsonValue,
-              attempts: { increment: 1 },
-              error: ok
-                ? null
-                : response?.[0]?.msgResponse?.message ?? `TCRA rejected resend (${code ?? "no code"})`,
-              ...(ok ? { sentAt: new Date() } : {}),
-            },
-          })
-          .catch((updateError) => {
-            console.error(`[tcra:callback] could not persist resend for ${item.msgId}:`, updateError);
-          });
-
+        const saved = await internalApi("/internal/providers/resend", {
+          id: row.id,
+          response,
+          ok,
+          error: ok ? null : (response?.[0]?.msgResponse?.message ?? "TCRA rejected resend"),
+        });
+        if (saved.status !== 200) {
+          failed++;
+          continue;
+        }
         if (ok) {
           resent += 1;
           console.info(`[tcra:callback] resent ${item.msgId} txnId=${txnId ?? "-"}`);
@@ -155,14 +143,7 @@ export async function POST(request: NextRequest) {
       } catch (err) {
         failed += 1;
         const message = (err as Error).message;
-        await prisma.tcraOutbox
-          .update({
-            where: { id: row.id },
-            data: { attempts: { increment: 1 }, error: message },
-          })
-          .catch((updateError) => {
-            console.error(`[tcra:callback] could not persist failed resend for ${item.msgId}:`, updateError);
-          });
+        await internalApi("/internal/providers/resend", { id: row.id, error: message, ok: false });
         console.error(`[tcra:callback] resend ${item.msgId} failed: ${message}`);
       }
     }

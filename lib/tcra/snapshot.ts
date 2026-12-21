@@ -1,5 +1,5 @@
-import { prisma } from "@/lib/prisma";
-import { Prisma } from "@prisma/client";
+import { outbox } from "./store";
+
 import { createTcraClient } from "./client";
 import { toTcraTimestamp } from "./time";
 import {
@@ -39,17 +39,9 @@ function nextSerial(): string {
 async function collectSentMsgIds(
   dateFrom: Date,
   dateTo: Date,
-  operation: TcraOperationCode,
+  operation: TcraOperationCode
 ): Promise<string[]> {
-  const rows = await prisma.tcraOutbox.findMany({
-    where: {
-      status: "SENT",
-      sentAt: { gte: dateFrom, lte: dateTo },
-    },
-    select: { payload: true },
-    orderBy: { sentAt: "asc" },
-  });
-
+  const rows = await outbox<{ payload: unknown }[]>("payloads", { dateFrom, dateTo });
   const msgIds: string[] = [];
   const add = (msgId?: string) => {
     if (typeof msgId === "string" && msgId.length > 0 && !msgIds.includes(msgId)) {
@@ -58,12 +50,10 @@ async function collectSentMsgIds(
   };
 
   for (const row of rows) {
-    const payload = row.payload as
-      | {
-          eventsList?: { msgInfo?: { msgId?: string; operationCode?: string } }[];
-          revenueList?: { msgInfo?: { msgId?: string; operationCode?: string } }[];
-        }
-      | null;
+    const payload = row.payload as {
+      eventsList?: { msgInfo?: { msgId?: string; operationCode?: string } }[];
+      revenueList?: { msgInfo?: { msgId?: string; operationCode?: string } }[];
+    } | null;
 
     for (const event of payload?.eventsList ?? []) {
       // The snapshot only lists the messages of the operation it covers.
@@ -86,7 +76,7 @@ async function collectSentMsgIds(
 export async function sendSnapshotForOperation(
   dateFrom: Date,
   dateTo: Date,
-  operation: TcraOperationCode = TcraOperationCode.ACCEPTANCE,
+  operation: TcraOperationCode = TcraOperationCode.ACCEPTANCE
 ): Promise<TcraSnapshotResponse> {
   const msgIds = await collectSentMsgIds(dateFrom, dateTo, operation);
 
@@ -111,41 +101,26 @@ export async function sendSnapshotForOperation(
     txnInfo: msgIds.map((id) => ({ msgId: id })),
   };
 
-  const log = await prisma.tcraSnapshotLog.create({
-    data: {
-      operation,
-      dateFrom,
-      dateTo,
-      totalEvents: msgIds.length,
-      status: "PENDING",
-    },
+  const log = await outbox<{ id: string }>("snapshot", {
+    operation,
+    dateFrom,
+    dateTo,
+    totalEvents: msgIds.length,
   });
-
   try {
     const res = await client.pushSnapshot(req);
     const ok = res?.msgResponse?.code === "RC00";
 
-    await prisma.tcraSnapshotLog.update({
-      where: { id: log.id },
-      data: {
-        status: ok ? "SENT" : "FAILED",
-        response: res as unknown as Prisma.InputJsonValue,
-        error: ok
-          ? null
-          : `${res?.msgResponse?.code ?? "unknown"} ${res?.msgResponse?.message ?? "TCRA rejected snapshot"}`.trim(),
-        sentAt: ok ? new Date() : null,
-      },
+    await outbox("snapshot", {
+      id: log.id,
+      status: ok ? "SENT" : "FAILED",
+      response: res,
+      error: ok ? null : [res?.msgResponse?.code, res?.msgResponse?.message].join(" "),
+      sentAt: ok ? new Date() : null,
     });
-
     return res;
   } catch (error) {
-    await prisma.tcraSnapshotLog.update({
-      where: { id: log.id },
-      data: {
-        status: "FAILED",
-        error: (error as Error).message,
-      },
-    });
+    await outbox("snapshot", { id: log.id, status: "FAILED", error: (error as Error).message });
     throw error;
   }
 }
@@ -162,7 +137,7 @@ export async function sendSnapshotForOperation(
 export function sendDailySnapshot(
   dateFrom: Date,
   dateTo: Date,
-  operation: TcraOperationCode = TcraOperationCode.ACCEPTANCE,
+  operation: TcraOperationCode = TcraOperationCode.ACCEPTANCE
 ) {
   return sendSnapshotForOperation(dateFrom, dateTo, operation);
 }
@@ -185,7 +160,7 @@ export interface SnapshotCycleResult {
 export async function runSnapshotCycle(
   dateFrom: Date,
   dateTo: Date,
-  options: { operations?: TcraOperationCode[]; force?: boolean } = {},
+  options: { operations?: TcraOperationCode[]; force?: boolean } = {}
 ): Promise<SnapshotCycleResult[]> {
   const operations = options.operations ?? SNAPSHOT_OPERATIONS;
   const force = options.force === true;
@@ -193,10 +168,7 @@ export async function runSnapshotCycle(
 
   for (const operation of operations) {
     if (!force) {
-      const existing = await prisma.tcraSnapshotLog.findFirst({
-        where: { operation, dateFrom, dateTo, status: "SENT" },
-        select: { id: true },
-      });
+      const existing = await outbox<boolean>("snapshot-exists", { operation, dateFrom, dateTo });
       if (existing) {
         results.push({ operation, status: "SKIPPED" });
         continue;

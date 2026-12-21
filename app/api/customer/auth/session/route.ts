@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { getCustomerFromToken, getTokenFromCookie, clearTokenCookie } from '@/lib/customer-auth';
+import { internalApi } from "@/lib/internal-api";
+import { NextRequest, NextResponse } from "next/server";
+import { getCustomerFromToken, getTokenFromCookie, clearTokenCookie } from "@/lib/customer-auth";
 
 export async function GET(req: NextRequest) {
   try {
@@ -8,9 +9,12 @@ export async function GET(req: NextRequest) {
 
     const customer = await getCustomerFromToken(token);
     if (!customer) {
-      return NextResponse.json({ customer: null }, {
-        headers: { 'Set-Cookie': clearTokenCookie() },
-      });
+      return NextResponse.json(
+        { customer: null },
+        {
+          headers: { "Set-Cookie": clearTokenCookie() },
+        }
+      );
     }
 
     return NextResponse.json({
@@ -28,8 +32,13 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function DELETE() {
-  return NextResponse.json({ success: true }, {
-    headers: { 'Set-Cookie': clearTokenCookie() },
-  });
+export async function DELETE(req: NextRequest) {
+  const token = getTokenFromCookie(req);
+  if (token) await internalApi("/internal/customer/logout", { token });
+  return NextResponse.json(
+    { success: true },
+    {
+      headers: { "Set-Cookie": clearTokenCookie() },
+    }
+  );
 }

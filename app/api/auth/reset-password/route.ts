@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
-import { resetPassword } from "@/lib/auth-utils";
+import { internalApi } from "@/lib/internal-api";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +15,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     return apiError(new Error("Password must be at least 6 characters"), 400);
   }
 
-  await resetPassword(token, password);
+  const { status } = await internalApi("/internal/password/reset", { token, password });
+  if (status !== 200) return apiError(new Error("Invalid or expired reset link"), status);
 
   return apiSuccess({ message: "Password reset successfully. You can now sign in." });
 });

@@ -1,27 +1,25 @@
-import { auth } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
-import { compare } from 'bcryptjs';
-import { prepareDevice, confirmDevice } from '@/lib/staff-mfa';
-import QRCode from 'qrcode';
+import { auth } from "@/lib/auth";
+import { springApiFetch } from "@/lib/spring-api";
+import { Secret, TOTP } from "otpauth";
+import QRCode from "qrcode";
 export async function POST(req: Request) {
   const user = (await auth())?.user;
   if (!user?.id) return new Response(null, { status: 401 });
   const body = await req.json().catch(() => null);
-  if (typeof body?.code !== 'string') return new Response(null, { status: 400 });
-  if (body.action === 'confirm') {
-    const ok = await confirmDevice(user.id, body.code);
-    return Response.json({ ok }, { status: ok ? 200 : 400 });
-  }
-  const account = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: { email: true, password: true },
+  if (typeof body?.code !== "string") return new Response(null, { status: 400 });
+  const { data, status } = await springApiFetch("/api/v2/user/authenticator", {
+    user,
+    method: "POST",
+    body: JSON.stringify(body),
   });
-  if (!account || typeof body.password !== 'string' || !(await compare(body.password, account.password)))
-    return new Response(null, { status: 403 });
-  const uri = await prepareDevice(user.id, account.email, body.code);
-  if (!uri) return new Response(null, { status: 403 });
+  if (status !== 200 || !data?.key) return Response.json(data, { status });
+  const uri = new TOTP({
+    issuer: "Sifex",
+    label: data.email,
+    secret: Secret.fromBase32(data.key),
+  }).toString();
   return Response.json(
     { qr: await QRCode.toDataURL(uri, { width: 224 }) },
-    { headers: { 'Cache-Control': 'no-store' } }
+    { headers: { "Cache-Control": "no-store" } }
   );
 }

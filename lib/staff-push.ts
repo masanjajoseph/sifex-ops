@@ -1,7 +1,12 @@
-import webpush from 'web-push';
+import { internalApi } from "./internal-api";
+import webpush from "web-push";
 
 export function pushConfig() {
-  const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject } = process.env;
+  const {
+    VAPID_PUBLIC_KEY: publicKey,
+    VAPID_PRIVATE_KEY: privateKey,
+    VAPID_SUBJECT: subject,
+  } = process.env;
   return publicKey && privateKey && subject ? { publicKey, privateKey, subject } : null;
 }
 
@@ -10,17 +15,17 @@ export function isPushService(value: string) {
   try {
     const u = new URL(value);
     return (
-      u.protocol === 'https:' &&
+      u.protocol === "https:" &&
       !u.username &&
       !u.password &&
       !u.port &&
       !u.hash &&
       u.pathname.length > 1 &&
-      (['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'].includes(
+      (["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com"].includes(
         u.hostname
       ) ||
-        u.hostname.endsWith('.push.apple.com') ||
-        u.hostname.endsWith('.notify.windows.com'))
+        u.hostname.endsWith(".push.apple.com") ||
+        u.hostname.endsWith(".notify.windows.com"))
     );
   } catch {
     return false;
@@ -30,32 +35,28 @@ export function isPushService(value: string) {
 export async function deliverAlerts(ids: string[]) {
   const config = pushConfig();
   if (!config || !ids.length) return;
-  const { prisma } = await import('./prisma');
-  const rows = await prisma.notification.findMany({
-    where: { id: { in: ids }, archivedAt: null, readAt: null },
-    select: { userId: true, id: true },
-  });
-  if (!rows.length) return;
-  const devices = await prisma.staffPushSubscription.findMany({
-    where: { userId: { in: rows.map((r) => r.userId) }, user: { status: 'ACTIVE', deletedAt: null } },
-  });
+  type Device = { id: string; userId: string; endpoint: string; p256dh: string; auth: string };
+  const { status, data: devices } = await internalApi<Device[]>("/internal/push/devices", { ids });
+  if (status !== 200) throw Error("Push lookup failed");
   await Promise.allSettled(
     devices.map(async (device) => {
-      const row = rows.find((r) => r.userId === device.userId);
-      if (!row || !isPushService(device.endpoint)) return;
+      if (!isPushService(device.endpoint)) return;
       try {
         await webpush.sendNotification(
           { endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } },
-          JSON.stringify({ id: row.id }),
-          { vapidDetails: config, TTL: 900, timeout: 7000, urgency: 'high' }
+          JSON.stringify({ id: device.id }),
+          { vapidDetails: config, TTL: 900, timeout: 7000, urgency: "high" }
         );
       } catch (error) {
         const code = (error as { statusCode?: number }).statusCode;
         if (code === 404 || code === 410)
-          await prisma.staffPushSubscription.deleteMany({
-            where: { endpoint: device.endpoint, userId: device.userId },
+          await internalApi("/internal/push/subscription", {
+            action: "remove",
+            endpoint: device.endpoint,
+            id: device.userId,
+            auth: device.auth,
           });
-        else console.warn('Push delivery failed', code ?? 'network');
+        else console.warn("Push delivery failed", code ?? "network");
       }
     })
   );

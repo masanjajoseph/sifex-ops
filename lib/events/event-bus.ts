@@ -1,4 +1,3 @@
-import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/logger";
 
 export interface DomainEvent {
@@ -26,7 +25,11 @@ class EventBus {
   private retryDelays = [1000, 5000, 15000, 30000, 60000];
   private processedIds: Set<string> = new Set();
 
-  subscribe<T extends DomainEvent>(eventType: string, handler: EventHandler<T>, subscriberName = "anonymous") {
+  subscribe<T extends DomainEvent>(
+    eventType: string,
+    handler: EventHandler<T>,
+    subscriberName = "anonymous"
+  ) {
     const handlers = this.handlers.get(eventType) || [];
     handlers.push({ handler: handler as EventHandler, subscriberName });
     this.handlers.set(eventType, handlers);
@@ -37,9 +40,7 @@ class EventBus {
     this.processedIds.add(event.eventId);
 
     const entries = this.handlers.get(event.eventType) || [];
-    await Promise.all(entries.map((entry) =>
-      this.executeWithRetry(event, entry)
-    ));
+    await Promise.all(entries.map((entry) => this.executeWithRetry(event, entry)));
   }
 
   private async executeWithRetry(event: DomainEvent, entry: SubscriberEntry): Promise<void> {
@@ -50,18 +51,26 @@ class EventBus {
         return;
       } catch (error) {
         lastError = error as Error;
-        logger.error(`EventBus: Handler ${entry.subscriberName} failed for ${event.eventType} (attempt ${attempt + 1})`, lastError, "EventBus");
+        logger.error(
+          `EventBus: Handler ${entry.subscriberName} failed for ${event.eventType} (attempt ${attempt + 1})`,
+          lastError,
+          "EventBus"
+        );
         if (attempt < this.retryDelays.length) {
-          await new Promise(r => setTimeout(r, this.retryDelays[attempt]));
+          await new Promise((r) => setTimeout(r, this.retryDelays[attempt]));
         }
       }
     }
-    logger.error(`EventBus: Handler ${entry.subscriberName} exhausted retries for ${event.eventType}`, lastError!, "EventBus");
+    logger.error(
+      `EventBus: Handler ${entry.subscriberName} exhausted retries for ${event.eventType}`,
+      lastError!,
+      "EventBus"
+    );
   }
 
   unsubscribe(eventType: string, handler: EventHandler) {
     const entries = this.handlers.get(eventType) || [];
-    const index = entries.findIndex(e => e.handler === handler);
+    const index = entries.findIndex((e) => e.handler === handler);
     if (index > -1) {
       entries.splice(index, 1);
     }
@@ -88,7 +97,7 @@ export const createEvent = <T extends Record<string, unknown>>(
   payload: T,
   userId?: string,
   correlationId?: string,
-  causationId?: string,
+  causationId?: string
 ): DomainEvent => ({
   eventId: `${Date.now()}-${++idCounter}-${crypto.randomUUID().slice(0, 8)}`,
   eventType,

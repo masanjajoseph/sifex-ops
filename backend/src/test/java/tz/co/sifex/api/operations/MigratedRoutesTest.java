@@ -1,0 +1,376 @@
+package tz.co.sifex.api.operations;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import tools.jackson.databind.ObjectMapper;
+
+import tz.co.sifex.api.security.AuthenticatedUser;
+
+import java.util.*;
+
+@EnabledIfEnvironmentVariable(named = "SIFEX_TEST_JDBC_URL", matches = "jdbc:postgresql:.*")
+class MigratedRoutesTest {
+    private final DriverManagerDataSource source =
+            new DriverManagerDataSource(System.getenv("SIFEX_TEST_JDBC_URL"));
+    private final JdbcTemplate db = new JdbcTemplate(source);
+    private final Records store =
+            new Records(new NamedParameterJdbcTemplate(source), new ObjectMapper());
+    private final UUID driver = UUID.randomUUID(),
+            receiver = UUID.randomUUID(),
+            house = UUID.randomUUID();
+    private final AuthenticatedUser user =
+            new AuthenticatedUser(
+                    driver.toString(), "test@example.test", List.of(), List.of(), null, null, null);
+
+    private void fixture(Runnable test) {
+        new TransactionTemplate(new DataSourceTransactionManager(source))
+                .executeWithoutResult(
+                        tx -> {
+                            tx.setRollbackOnly();
+                            db.update(
+                                    "insert into"
+                                        + " users(id,email,password,first_name,last_name,updated_at)"
+                                        + " values(?,?,'unused','Test','User',now())",
+                                    driver,
+                                    driver + "@example.test");
+                            db.update(
+                                    "insert into customers(id,name,code,updated_at)"
+                                        + " values(?,'Receiver',?,now())",
+                                    receiver,
+                                    receiver.toString());
+                            db.update(
+                                    """
+insert into house_awbs(id,house_awb_number,tracking_number,shipper_id,receiver_id,payment_mode,
+shipment_type,hs_code,origin_country,destination_country,updated_at)
+values(?,?,?,?,?,'CC','HKG_HONGKONG','test','HK','TZ',now())
+""",
+                                    house,
+                                    house.toString(),
+                                    house.toString(),
+                                    receiver,
+                                    receiver);
+                            test.run();
+                        });
+    }
+
+    @Test
+    void paymentRejectsWrongAmountAndIgnoresDuplicate() {
+        fixture(
+                () -> {
+                    var service = new Providers(store);
+                    UUID id = UUID.randomUUID();
+                    db.update(
+                            """
+insert into billing_records(id,customer_id,house_awb_id,status,total_amount,paid_amount,remaining_amount,currency,updated_at)
+values(?,?,?,'PARTIAL_PAID',100,30,70,'TZS',now())
+""",
+                            id,
+                            receiver,
+                            house);
+                    var wrong = new Providers.Payment(id, id.toString(), "CARD", 100);
+                    assertEquals(
+                            409,
+                            ((ResponseEntity<?>) service.receive(wrong)).getStatusCode().value());
+                    var valid = new Providers.Payment(id, id.toString(), "CARD", 70);
+                    assertEquals(Map.of("status", "ok"), service.receive(valid));
+                    assertEquals(Map.of("status", "ok"), service.receive(valid));
+                    assertEquals(
+                            1,
+                            db.queryForObject(
+                                    "select count(*) from payments where billing_record_id=?",
+                                    Integer.class,
+                                    id));
+                    assertEquals(
+                            "PAID",
+                            db.queryForObject(
+                                    "select billing_status from house_awbs where id=?",
+                                    String.class,
+                                    house));
+                });
+    }
+
+    @Test
+    void onlyAssignedPartiesSeeTheirOwnPinInSequence() {
+        fixture(
+                () -> {
+                    UUID task = UUID.randomUUID(), rider = UUID.randomUUID();
+                    db.update(
+                            "insert into riders(id,user_id,updated_at) values(?,?,now())",
+                            rider,
+                            driver);
+                    db.update(
+                            "insert into"
+                                + " delivery_tasks(id,task_number,house_awb_id,assigned_rider_id,created_by_id,status,updated_at)"
+                                + " values(?,?,?,?,?,'ARRIVED',now())",
+                            task,
+                            task.toString(),
+                            house,
+                            rider,
+                            driver);
+                    var service = new Handoff(store, null);
+                    var issue = new Handoff.Request(house, "issue", null, null);
+                    assertEquals(
+                            403,
+                            ((ResponseEntity<?>)
+                                            service.handle(
+                                                    issue, true, UUID.randomUUID().toString()))
+                                    .getStatusCode()
+                                    .value());
+                    var qr = (Map<?, ?>) service.handle(issue, true, receiver.toString());
+                    var scan = new Handoff.Request(task, "scan", "sifex:" + qr.get("token"), null);
+                    var first = (Map<?, ?>) service.handle(scan, false, driver.toString());
+                    assertEquals("driver", first.get("stage"));
+                    assertEquals(
+                            409,
+                            ((ResponseEntity<?>) service.handle(scan, false, driver.toString()))
+                                    .getStatusCode()
+                                    .value());
+                    var read = new Handoff.Request(house, "status", null, null);
+                    assertNull(
+                            ((Map<?, ?>) service.handle(read, true, receiver.toString()))
+                                    .get("pin"));
+                    service.handle(
+                            new Handoff.Request(task, "confirm", (String) first.get("pin"), null),
+                            false,
+                            driver.toString());
+                    assertNull(
+                            ((Map<?, ?>)
+                                            service.handle(
+                                                    new Handoff.Request(task, "status", null, null),
+                                                    false,
+                                                    driver.toString()))
+                                    .get("pin"));
+                    var second = (Map<?, ?>) service.handle(read, true, receiver.toString());
+                    assertEquals("receiver", second.get("stage"));
+                    assertEquals(
+                            Map.of("stage", "done"),
+                            service.handle(
+                                    new Handoff.Request(
+                                            house, "confirm", (String) second.get("pin"), null),
+                                    true,
+                                    receiver.toString()));
+                    assertEquals(
+                            "DELIVERED",
+                            db.queryForObject(
+                                    "select status from delivery_tasks where id=?",
+                                    String.class,
+                                    task));
+                });
+    }
+
+    @Test
+    void documentAndJobLifecycle() {
+        fixture(
+                () -> {
+                    var docs = new Documents(store);
+                    var cmd =
+                            new HashMap<String, Object>(
+                                    Map.of(
+                                            "action",
+                                            "generate",
+                                            "documentType",
+                                            "HAWB",
+                                            "entityType",
+                                            "HouseAWB",
+                                            "entityId",
+                                            house));
+                    docs.update(user, cmd);
+                    UUID id =
+                            db.queryForObject(
+                                    "select id from documents where entity_id=?",
+                                    UUID.class,
+                                    house);
+                    docs.update(
+                            user, Map.of("action", "sign", "documentId", id, "signature", "test"));
+                    docs.update(
+                            user,
+                            Map.of(
+                                    "action",
+                                    "newVersion",
+                                    "documentId",
+                                    id,
+                                    "contentData",
+                                    Map.of("revision", 2)));
+                    assertEquals(
+                            2,
+                            db.queryForObject(
+                                    "select version from documents where id=? and signature is"
+                                        + " null",
+                                    Integer.class,
+                                    id));
+                    var work = new WorkController(store);
+                    work.job(
+                            user,
+                            new HashMap<>(
+                                    Map.of(
+                                            "action",
+                                            "create",
+                                            "queueName",
+                                            house.toString(),
+                                            "jobType",
+                                            "SLA_CHECK")));
+                    work.job(user, Map.of("action", "process", "queueName", house.toString()));
+                    assertEquals(
+                            "COMPLETED",
+                            db.queryForObject(
+                                    "select status from background_jobs where queue_name=?",
+                                    String.class,
+                                    house.toString()));
+                });
+    }
+
+    @Test
+    void acceptsOneMasterHouseAndParcelAndPreventsInvalidDates() {
+        fixture(
+                () -> {
+                    db.update(
+                            "insert into branches(id,name,code,updated_at) values(?,?,?,now())",
+                            house,
+                            house.toString(),
+                            house.toString());
+                    for (String code : List.of("HKG", "DAR")) {
+                        db.update(
+                                """
+insert into stations(name,code,type,branch_id,updated_at) values(?,?::"StationCode",'AIRPORT',?,now())
+on conflict(code) do update set is_active=true,deleted_at=null
+""",
+                                code,
+                                code,
+                                house);
+                    }
+                    db.update("update system_settings set operational_stations='{}'");
+                    db.update(
+                            """
+insert into awb_types(code,name,label,updated_at) values('HKG_HONGKONG','Test','Test',now())
+on conflict(code) do update set is_active=true,deleted_at=null
+""");
+                    var cmd = new HashMap<String, Object>();
+                    cmd.put("shipmentType", "HKG_HONGKONG");
+                    cmd.put(
+                            "originStationId",
+                            db.queryForObject(
+                                    "select id::text from stations where code='HKG'",
+                                    String.class));
+                    cmd.put(
+                            "destinationStationId",
+                            db.queryForObject(
+                                    "select id::text from stations where code='DAR'",
+                                    String.class));
+                    cmd.put("dateReceived", "2026-01-05");
+                    cmd.put("expectedArrivalDate", "2026-01-01");
+                    cmd.put("hsCode", "test");
+                    cmd.put("originCountry", "HK");
+                    cmd.put("destinationCountry", "TZ");
+                    cmd.put("paymentMode", "CC");
+                    cmd.put("customsValue", 20);
+                    cmd.put("sender", Map.of("name", "Sender", "address", "Test"));
+                    cmd.put("receiver", Map.of("name", "Receiver", "address", "Test"));
+                    cmd.put(
+                            "parcels",
+                            List.of(
+                                    new HashMap<>(
+                                            Map.of(
+                                                    "quantity",
+                                                    2,
+                                                    "description",
+                                                    "Sample",
+                                                    "length",
+                                                    30,
+                                                    "width",
+                                                    20,
+                                                    "height",
+                                                    10,
+                                                    "actualWeight",
+                                                    1,
+                                                    "hsCode",
+                                                    "sample",
+                                                    "packageType",
+                                                    "Box"))));
+                    var intake = new Intake(store);
+                    assertThrows(
+                            org.springframework.web.server.ResponseStatusException.class,
+                            () -> intake.accept(user, cmd));
+                    cmd.put("expectedArrivalDate", "2026-01-06");
+                    var response = (ResponseEntity<?>) intake.accept(user, cmd);
+                    assertEquals(201, response.getStatusCode().value());
+                    assertEquals(
+                            1,
+                            db.queryForObject(
+                                    """
+select count(*) from master_awbs m join house_awbs h on h.master_awb_id=m.id
+join parcels p on p.house_awb_id=h.id where m.created_by_id=? and h.pieces=2 and h.chargeable_weight=2
+""",
+                                    Integer.class,
+                                    driver));
+                });
+    }
+
+    @Test
+    void integrationQueuesUseSpringAndDoNotContactProviders() {
+        fixture(
+                () -> {
+                    var sms = new Messaging(store);
+                    var created =
+                            (Map<?, ?>)
+                                    sms.create(
+                                            new HashMap<>(
+                                                    Map.of(
+                                                            "userId",
+                                                            driver,
+                                                            "message",
+                                                            "Test",
+                                                            "phoneNumber",
+                                                            "123456789")));
+                    UUID id = (UUID) created.get("id");
+                    var claim = new Messaging.Claim(id);
+                    assertEquals(1, ((List<?>) sms.claim(claim)).size());
+                    assertTrue(((List<?>) sms.claim(claim)).isEmpty());
+                    sms.result(Map.of("id", id, "status", "SENT", "messageId", "test"));
+                    assertEquals(
+                            "SENT",
+                            db.queryForObject(
+                                    "select status from sms_history where id=?", String.class, id));
+                    var queue = new Outbox(store);
+                    var data =
+                            Map.<String, Object>of(
+                                    "houseAWBId",
+                                    house,
+                                    "trackingNumber",
+                                    house.toString(),
+                                    "eventType",
+                                    "ACCEPTED",
+                                    "operation",
+                                    "OT01",
+                                    "payload",
+                                    Map.of(
+                                            "eventsList",
+                                            List.of(
+                                                    Map.of(
+                                                            "msgInfo",
+                                                            Map.of(
+                                                                    "operationCode",
+                                                                    "OT01",
+                                                                    "msgId",
+                                                                    house.toString())))));
+                    queue.enqueue(data);
+                    assertEquals(Map.of("duplicate", true), queue.enqueue(data));
+                    assertEquals(
+                            1,
+                            ((List<?>) queue.shipments(new Outbox.Batch(List.of(house), false)))
+                                    .size());
+                    assertEquals(
+                            1,
+                            ((List<?>) queue.payloads(new Outbox.Lookup(house, null, null, null)))
+                                    .size());
+                });
+    }
+}

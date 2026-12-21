@@ -106,6 +106,10 @@ public class BillingController {
         if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser)) {
             return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
         }
+        return invoice(UUID.fromString(id),null);
+    }
+
+    public ResponseEntity<?> invoice(UUID id, UUID customerId) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 select b.id::text as id, b.house_awb_id::text as "houseAWBId", b.master_awb_id::text as "masterAWBId", b.customer_id::text as "customerId",
                        b.status::text as status, b.total_amount as "totalAmount", b.currency, b.paid_amount as "paidAmount", b.remaining_amount as "remainingAmount",
@@ -126,8 +130,8 @@ public class BillingController {
                 left join stations os on os.id = m.origin_station_id
                 left join users u on u.id = b.signed_by_id
                 left join positions p on p.id = u.position_id
-                where b.id = :id::uuid and b.deleted_at is null
-                """, new MapSqlParameterSource("id", UUID.fromString(id)));
+                where b.id = :id::uuid and b.deleted_at is null and (:owner::uuid is null or b.customer_id=:owner)
+                """, new MapSqlParameterSource("id", id).addValue("owner",customerId));
         if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Billing record not found"));
 
         List<Map<String, Object>> rateRows = jdbc.queryForList("select rates, valid_at from exchange_rate_snapshots order by valid_at desc limit 1", new MapSqlParameterSource());
@@ -139,6 +143,10 @@ public class BillingController {
         List<Map<String, Object>> settings = jdbc.queryForList("select exchange_rate from system_settings limit 1", new MapSqlParameterSource());
         if (!settings.isEmpty() && settings.get(0).get("exchange_rate") != null) exchangeRate = settings.get(0).get("exchange_rate");
 
+        if (customerId!=null && !rateRows.isEmpty() && json(rateRows.getFirst().get("rates")) instanceof Map<?,?> rates) {
+            Object value=rates.get("exchangeRate")!=null?rates.get("exchangeRate"):rates.get("TZS");
+            if(value instanceof Number) exchangeRate=value;
+        }
         Map<String, Object> out = new LinkedHashMap<>(rows.get(0));
         normalizeJson(out, "billingCharges", "payments", "customer", "houseAWB", "signedBy");
         out.put("exchangeRate", exchangeRate);

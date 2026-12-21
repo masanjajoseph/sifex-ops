@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { internalApi } from "@/lib/internal-api";
+import { z } from "zod";
 import { buildCheckoutUrl } from "@/lib/evpay";
 
 export const dynamic = "force-dynamic";
@@ -7,30 +8,35 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { billingId, firstName, lastName, email, phone, address1, locality, administrativeArea, postalCode } = body;
+    const {
+      billingId,
+      firstName,
+      lastName,
+      email,
+      phone,
+      address1,
+      locality,
+      administrativeArea,
+      postalCode,
+    } = body;
 
     if (!billingId || !firstName || !email || !phone) {
-      return NextResponse.json({ success: false, error: "Missing required fields" }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: "Missing required fields" },
+        { status: 400 }
+      );
     }
 
-    const record = await prisma.billingRecord.findUnique({ where: { id: billingId, deletedAt: null } });
-    if (!record) {
-      return NextResponse.json({ success: false, error: "Invoice not found" }, { status: 404 });
-    }
+    if (!z.string().uuid().safeParse(billingId).success)
+      return NextResponse.json({ success: false, error: "Invalid invoice" }, { status: 400 });
+    const { data, status } = await internalApi("/internal/providers/quote", { id: billingId });
+    if (status !== 200)
+      return NextResponse.json(
+        { success: false, error: "Invoice is unavailable for payment" },
+        { status }
+      );
+    const { totalTzs } = data;
 
-    if (record.status === "PAID") {
-      return NextResponse.json({ success: false, error: "Invoice already paid" }, { status: 400 });
-    }
-
-    const latestRate = await prisma.exchangeRateSnapshot.findFirst({ orderBy: { validAt: "desc" } });
-    const exchangeRate =
-      latestRate && typeof latestRate.rates === "object" && latestRate.rates !== null
-        ? (latestRate.rates as Record<string, number>).TZS || 2500
-        : 2500;
-
-    const totalTzs = Math.round(record.totalAmount * exchangeRate);
-
-    const callbackUrl = `${process.env.NEXT_PUBLIC_APP_URL}/api/payments/evpay/callback`;
     const returnUrl = `${process.env.NEXT_PUBLIC_APP_URL}/payment/invoice/${billingId}`;
 
     const checkoutUrl = buildCheckoutUrl({

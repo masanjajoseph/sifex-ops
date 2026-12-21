@@ -1,14 +1,27 @@
-import { prisma } from "@/lib/prisma";
-import { publishScanUpdate } from "@/lib/realtime/publisher";
-
 export interface BarcodeData {
-  type: "shipment" | "package" | "customer" | "invoice" | "delivery" | "document" | "location" | "asset";
+  type:
+    | "shipment"
+    | "package"
+    | "customer"
+    | "invoice"
+    | "delivery"
+    | "document"
+    | "location"
+    | "asset";
   id: string;
   metadata?: Record<string, unknown>;
 }
 
 export interface QrCodeData {
-  type: "shipment" | "tracking" | "invoice" | "delivery" | "customer" | "document" | "payment" | "location";
+  type:
+    | "shipment"
+    | "tracking"
+    | "invoice"
+    | "delivery"
+    | "customer"
+    | "document"
+    | "payment"
+    | "location";
   id: string;
   entityType?: string;
   entityId?: string;
@@ -38,7 +51,16 @@ export const parseBarcodeData = (raw: string): BarcodeData | null => {
     const parts = raw.split("-");
     if (parts.length < 3) return null;
     return {
-      type: parts[1] === "SHI" ? "shipment" : parts[1] === "PKG" ? "package" : parts[1] === "CUS" ? "customer" : parts[1] === "INV" ? "invoice" : "shipment",
+      type:
+        parts[1] === "SHI"
+          ? "shipment"
+          : parts[1] === "PKG"
+            ? "package"
+            : parts[1] === "CUS"
+              ? "customer"
+              : parts[1] === "INV"
+                ? "invoice"
+                : "shipment",
       id: parts.slice(2).join("-"),
     };
   } catch {
@@ -91,36 +113,6 @@ export function generateInvoiceQr(invoiceId: string, invoiceNumber: string): str
   return `${baseUrl}/tracking/invoice/${invoiceNumber}`;
 }
 
-export async function recordScan(
-  barcode: string,
-  eventType: string,
-  userId: string,
-  metadata?: { houseAWBId?: string; masterAWBId?: string; stationId?: string; latitude?: number; longitude?: number; address?: string },
-): Promise<void> {
-  const scan = await prisma.shipmentScan.create({
-    data: {
-      barcode,
-      eventType,
-      houseAWBId: metadata?.houseAWBId,
-      masterAWBId: metadata?.masterAWBId,
-      userId,
-      stationId: metadata?.stationId,
-      latitude: metadata?.latitude,
-      longitude: metadata?.longitude,
-      address: metadata?.address,
-      success: true,
-    },
-  });
-
-  await publishScanUpdate({
-    id: scan.id,
-    barcode,
-    eventType,
-    userId,
-    timestamp: scan.createdAt,
-  });
-}
-
 export function formatBarcodeForLabel(barcode: string): string {
   return barcode.replace(/-/g, " ");
 }
@@ -141,7 +133,10 @@ export function getEntityTypeFromBarcode(barcode: string): string | null {
   return reverseMap[prefix] || null;
 }
 
-export async function generateBulkBarcodes(entityType: string, entityIds: string[]): Promise<Record<string, string>> {
+export async function generateBulkBarcodes(
+  entityType: string,
+  entityIds: string[]
+): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
   for (const id of entityIds) {
     result[id] = generateEntityBarcode(entityType, id);

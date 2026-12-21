@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { internalApi } from "@/lib/internal-api";
+import { z } from "zod";
 import { buildMnoPayload, sendMnoPaymentRequest } from "@/lib/evpay";
 
 export const dynamic = "force-dynamic";
@@ -10,25 +11,21 @@ export async function POST(req: NextRequest) {
     const { billingId, mobileNo, network, product } = body;
 
     if (!billingId || !mobileNo || !network) {
-      return NextResponse.json({ success: false, error: "Missing required fields" }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: "Missing required fields" },
+        { status: 400 }
+      );
     }
 
-    const record = await prisma.billingRecord.findUnique({ where: { id: billingId, deletedAt: null } });
-    if (!record) {
-      return NextResponse.json({ success: false, error: "Invoice not found" }, { status: 404 });
-    }
-
-    if (record.status === "PAID") {
-      return NextResponse.json({ success: false, error: "Invoice already paid" }, { status: 400 });
-    }
-
-    const latestRate = await prisma.exchangeRateSnapshot.findFirst({ orderBy: { validAt: "desc" } });
-    const exchangeRate =
-      latestRate && typeof latestRate.rates === "object" && latestRate.rates !== null
-        ? (latestRate.rates as Record<string, number>).TZS || 2500
-        : 2500;
-
-    const totalTzs = Math.round(record.totalAmount * exchangeRate);
+    if (!z.string().uuid().safeParse(billingId).success)
+      return NextResponse.json({ success: false, error: "Invalid invoice" }, { status: 400 });
+    const { data, status } = await internalApi("/internal/providers/quote", { id: billingId });
+    if (status !== 200)
+      return NextResponse.json(
+        { success: false, error: "Invoice is unavailable for payment" },
+        { status }
+      );
+    const { totalTzs } = data;
 
     const phoneClean = mobileNo.replace(/^\+/, "");
     const mnoProduct = product || `SIFEX-${billingId.slice(0, 8)}`;
@@ -48,7 +45,10 @@ export async function POST(req: NextRequest) {
     if (response.response_code === 200) {
       return NextResponse.json({ success: true, data: response });
     } else {
-      return NextResponse.json({ success: false, error: response.response_desc || "Payment request failed" }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: response.response_desc || "Payment request failed" },
+        { status: 400 }
+      );
     }
   } catch (error) {
     console.error("[EvPay MNO Charge Error]", error);

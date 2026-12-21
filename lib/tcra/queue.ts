@@ -1,5 +1,5 @@
-import { prisma } from "@/lib/prisma";
-import { Prisma } from "@prisma/client";
+import { outbox } from "./store";
+import type { Prisma } from "@prisma/client";
 import { createTcraClient } from "./client";
 import type {
   TcraEventRequest,
@@ -9,10 +9,6 @@ import type {
 } from "./types";
 
 const client = createTcraClient();
-
-/** Rows left in PROCESSING for longer than this are considered abandoned. */
-const STALE_PROCESSING_MS = 5 * 60_000;
-const MAX_ATTEMPTS = 5;
 
 export interface EnqueueEventParams {
   houseAWBId: string;
@@ -31,67 +27,14 @@ function operationCodeOf(payload: Prisma.InputJsonValue): string | undefined {
     eventsList?: { msgInfo?: { operationCode?: string } }[];
     revenueList?: { msgInfo?: { operationCode?: string } }[];
   };
-  return value?.eventsList?.[0]?.msgInfo?.operationCode ?? value?.revenueList?.[0]?.msgInfo?.operationCode;
-}
-
-function sameOperation(
-  payload: unknown,
-  operationCode: string,
-): boolean {
-  const value = payload as
-    | {
-        eventsList?: { msgInfo?: { operationCode?: string } }[];
-        revenueList?: { msgInfo?: { operationCode?: string } }[];
-      }
-    | null;
   return (
-    value?.eventsList?.some((entry) => entry?.msgInfo?.operationCode === operationCode) === true ||
-    value?.revenueList?.some((entry) => entry?.msgInfo?.operationCode === operationCode) === true
+    value?.eventsList?.[0]?.msgInfo?.operationCode ??
+    value?.revenueList?.[0]?.msgInfo?.operationCode
   );
 }
 
-/** Two signed 32-bit keys for PostgreSQL's transaction-scoped advisory lock. */
-function advisoryKey(value: string): [number, number] {
-  let a = 0x811c9dc5;
-  let b = 0x01000193;
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    a = Math.imul(a ^ code, 0x01000193);
-    b = Math.imul(b + code, 0x85ebca6b);
-  }
-  return [a | 0, b | 0];
-}
-
 export async function enqueueEvent(params: EnqueueEventParams) {
-  const operationCode = operationCodeOf(params.payload);
-
-  await prisma.$transaction(async (tx) => {
-    // Serialise enqueues for the same shipment+operation across web and worker
-    // processes. The lock is released automatically when the transaction ends.
-    if (operationCode) {
-      const [key1, key2] = advisoryKey(`${params.houseAWBId}:${operationCode}`);
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key1}::int, ${key2}::int)`;
-
-      const existing = await tx.tcraOutbox.findMany({
-        where: { houseAWBId: params.houseAWBId },
-        orderBy: { createdAt: "desc" },
-        take: 50,
-        select: { payload: true },
-      });
-      if (existing.some((row) => sameOperation(row.payload, operationCode))) return;
-    }
-
-    await tx.tcraOutbox.create({
-      data: {
-        houseAWBId: params.houseAWBId,
-        trackingNumber: params.trackingNumber,
-        eventType: params.eventType,
-        payload: params.payload,
-        status: "PENDING",
-      },
-    });
-  });
-
+  await outbox("enqueue", { ...params, operation: operationCodeOf(params.payload) });
   // Flush immediately so the event does not sit in the outbox until the next
   // scheduler tick. Failures stay PENDING and are retried by the scheduler.
   void flushOutbox().catch((error) => {
@@ -129,32 +72,6 @@ export function processPendingEvents(batchSize = 20): Promise<number> {
   return processing;
 }
 
-/**
- * Atomically take ownership of an outbox row by moving it to PROCESSING.
- *
- * `updateMany` is a single conditional UPDATE, so only one process can win the
- * status change. A FAILED/PENDING row keeps its current status in the filter; a
- * stale PROCESSING row is only reclaimed when it has not been touched for
- * `STALE_PROCESSING_MS`, which means the process that claimed it died mid-flight.
- */
-async function claimItem(item: {
-  id: string;
-  status: string;
-}): Promise<boolean> {
-  const staleBefore = new Date(Date.now() - STALE_PROCESSING_MS);
-  const where =
-    item.status === "PROCESSING"
-      ? { id: item.id, status: "PROCESSING", updatedAt: { lt: staleBefore } }
-      : { id: item.id, status: item.status };
-
-  const result = await prisma.tcraOutbox.updateMany({
-    where,
-    data: { status: "PROCESSING" },
-  });
-
-  return result.count === 1;
-}
-
 interface OutboxPayloadShape {
   eventsList?: unknown[];
   revenueList?: unknown[];
@@ -183,31 +100,18 @@ function responseMessages(res: unknown): string {
 }
 
 async function runPendingEvents(batchSize: number): Promise<number> {
-  const staleBefore = new Date(Date.now() - STALE_PROCESSING_MS);
-
-  const candidates = await prisma.tcraOutbox.findMany({
-    where: {
-      OR: [
-        { status: "PENDING" },
-        { status: "FAILED", attempts: { lt: MAX_ATTEMPTS } },
-        { status: "PROCESSING", updatedAt: { lt: staleBefore } },
-      ],
-    },
-    // Over-fetch: another process may claim a candidate between the read and
-    // the conditional update, in which case it is skipped.
-    take: batchSize * 2,
-    orderBy: { createdAt: "asc" },
-  });
-
+  const seen: string[] = [];
   let processed = 0;
-
-  for (const item of candidates) {
-    if (processed >= batchSize) break;
-    if (!(await claimItem(item))) continue;
-
-    processed += 1;
-    const attempts = item.attempts + 1;
-
+  while (processed < batchSize) {
+    const [item] = await outbox<{ id: string; lease: string; payload: OutboxPayloadShape }[]>(
+      "claim",
+      { seen }
+    );
+    if (!item) break;
+    seen.push(item.id);
+    processed++;
+    const { id, lease } = item;
+    let outcome;
     try {
       const payload = item.payload as unknown as OutboxPayloadShape;
       let res: TcraEventResponse | TcraRevenueResponse;
@@ -219,42 +123,21 @@ async function runPendingEvents(batchSize: number): Promise<number> {
       }
 
       const allOk =
-        Array.isArray(res) && res.length > 0 && res.every((entry) => entry?.msgResponse?.code === "RC00");
+        Array.isArray(res) &&
+        res.length > 0 &&
+        res.every((entry) => entry?.msgResponse?.code === "RC00");
 
-      if (allOk) {
-        await prisma.tcraOutbox.update({
-          where: { id: item.id },
-          data: {
-            status: "SENT",
-            response: res as unknown as Prisma.InputJsonValue,
-            sentAt: new Date(),
-            attempts,
-            error: null,
-          },
-        });
-        continue;
-      }
-
-      await prisma.tcraOutbox.update({
-        where: { id: item.id },
-        data: {
-          status: attempts >= MAX_ATTEMPTS ? "FAILED" : "PENDING",
-          response: res as unknown as Prisma.InputJsonValue,
-          error: responseMessages(res),
-          attempts,
-        },
-      });
-    } catch (err) {
-      await prisma.tcraOutbox.update({
-        where: { id: item.id },
-        data: {
-          status: attempts >= MAX_ATTEMPTS ? "FAILED" : "PENDING",
-          error: (err as Error).message,
-          attempts,
-        },
-      });
+      outcome = {
+        id,
+        lease,
+        ok: allOk,
+        response: res,
+        error: allOk ? null : responseMessages(res),
+      };
+    } catch (error) {
+      outcome = { id, lease, ok: false, error: (error as Error).message };
     }
+    await outbox("finish", outcome);
   }
-
   return processed;
 }

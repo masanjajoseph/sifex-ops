@@ -1,7 +1,6 @@
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { internalApi } from "@/lib/internal-api";
 import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
 
 export function apiUnauthorized() {
   return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -55,5 +54,6 @@ export async function createAuditLog(params: {
   entityId?: string;
   metadata?: Record<string, unknown>;
 }) {
-  await prisma.auditLog.create({ data: params as unknown as Prisma.AuditLogCreateInput }).catch(() => {});
+  const { status } = await internalApi("/internal/audit", params);
+  if (status !== 200) throw Error("Audit unavailable");
 }

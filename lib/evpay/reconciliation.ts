@@ -4,10 +4,7 @@ function generateAuthHeaders(clientId?: string, clientSecret?: string) {
   const id = clientId || process.env.EVMAK_CLIENT_ID || "";
   const secret = clientSecret || process.env.EVMAK_CLIENT_SECRET || "";
   const timestamp = Math.floor(Date.now() / 1000).toString();
-  const signature = crypto
-    .createHmac("sha256", secret)
-    .update(`${id}|${timestamp}`)
-    .digest("hex");
+  const signature = crypto.createHmac("sha256", secret).update(`${id}|${timestamp}`).digest("hex");
 
   return {
     "X-Client-Id": id,
@@ -44,16 +41,14 @@ export interface ReconciliationResponse {
   message?: string;
 }
 
-export async function getTransaction(
-  reference: string,
-): Promise<ReconciliationResponse> {
+export async function getTransaction(reference: string): Promise<ReconciliationResponse> {
   const baseUrl = process.env.EVMAK_API_URL || "https://checkout-uat.evpay.co.tz";
   const headers = generateAuthHeaders();
 
-  const res = await fetch(
-    `${baseUrl}/api/v1/reconciliation/${encodeURIComponent(reference)}`,
-    { headers },
-  );
+  const res = await fetch(`${baseUrl}/api/v1/reconciliation/${encodeURIComponent(reference)}`, {
+    headers,
+  });
+  if (!res.ok) throw new Error("Reconciliation unavailable");
   return res.json();
 }
 
@@ -68,5 +63,6 @@ export async function reconMnoTransaction(params: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
   });
+  if (!res.ok) throw new Error("Reconciliation unavailable");
   return res.json();
 }

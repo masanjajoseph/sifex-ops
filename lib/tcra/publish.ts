@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { outbox } from "./store";
 import { CargoStatus } from "@/types/cargo-domain";
 import { getTcraMapping, triggerTcraEvent } from "./events";
 import { enqueueEvent } from "./queue";
@@ -34,7 +34,9 @@ const EMPTY_CHARGES: TcraCharge[] = [
   { chargeType: "vat", currency: "TZS", amount: "0" },
 ];
 
-function stationLabel(station: { code: string; name: string } | null | undefined): string | undefined {
+function stationLabel(
+  station: { code: string; name: string } | null | undefined
+): string | undefined {
   if (!station) return undefined;
   return `${station.code} ${station.name}`.trim();
 }
@@ -64,7 +66,7 @@ function buildCharges(
         currency?: string | null;
         billingCharges: { type: string; amount: number; currency: string | null }[];
       }
-    | undefined,
+    | undefined
 ): TcraCharge[] {
   if (!record) return EMPTY_CHARGES;
 
@@ -110,25 +112,14 @@ async function alreadyPublished(houseAWBId: string, cargoStatus: CargoStatus): P
 async function alreadyPublishedOperation(
   houseAWBId: string,
   operationCode: string,
-  status?: string,
+  status?: string
 ): Promise<boolean> {
-  const rows = await prisma.tcraOutbox.findMany({
-    // Any row for the operation counts (including FAILED): retries are handled
-    // by the outbox worker and the monitor's retry action, never by creating a
-    // second row for the same shipment+operation.
-    where: { houseAWBId },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-    select: { payload: true },
-  });
-
+  const rows = await outbox<{ payload: unknown }[]>("payloads", { id: houseAWBId });
   return rows.some((row) => {
-    const payload = row.payload as
-      | {
-          eventsList?: { msgInfo?: { operationCode?: string }; txnInfo?: { status?: string } }[];
-          revenueList?: { msgInfo?: { operationCode?: string } }[];
-        }
-      | null;
+    const payload = row.payload as {
+      eventsList?: { msgInfo?: { operationCode?: string }; txnInfo?: { status?: string } }[];
+      revenueList?: { msgInfo?: { operationCode?: string } }[];
+    } | null;
     const event = payload?.eventsList?.[0];
     if (event) {
       return (
@@ -149,31 +140,7 @@ async function alreadyPublishedOperation(
 export async function publishTcraEventsForHouseAWBs(houseAWBIds: string[]): Promise<number> {
   if (houseAWBIds.length === 0) return 0;
 
-  const hawbs = await prisma.houseAWB.findMany({
-    where: { id: { in: houseAWBIds }, deletedAt: null },
-    select: {
-      id: true,
-      trackingNumber: true,
-      cargoStatus: true,
-      masterAWB: {
-        select: {
-          originStation: { select: { code: true, name: true } },
-          destinationStation: { select: { code: true, name: true } },
-        },
-      },
-      billingRecords: {
-        where: { deletedAt: null },
-        orderBy: { createdAt: "desc" },
-        take: 1,
-        select: {
-          totalAmount: true,
-          currency: true,
-          billingCharges: { select: { type: true, amount: true, currency: true } },
-        },
-      },
-    },
-  });
-
+  const hawbs = await outbox<Shipment[]>("shipments", { ids: houseAWBIds, revenue: false });
   let published = 0;
 
   for (const hawb of hawbs) {
@@ -200,7 +167,10 @@ export async function publishTcraEventsForHouseAWBs(houseAWBIds: string[]): Prom
       // House AWBs are created before they are consolidated, so the first TCRA
       // event they can carry is the assignment (RCS). Report the acceptance
       // (OT01) first, once, so the gateway sees a complete lifecycle.
-      if (cargoStatus === CargoStatus.RCS && !(await alreadyPublished(hawb.id, CargoStatus.ACCEPTED))) {
+      if (
+        cargoStatus === CargoStatus.RCS &&
+        !(await alreadyPublished(hawb.id, CargoStatus.ACCEPTED))
+      ) {
         triggerTcraEvent(hawb.id, hawb.trackingNumber, CargoStatus.ACCEPTED, extra);
       }
 
@@ -226,29 +196,7 @@ export async function publishTcraEventsForHouseAWBs(houseAWBIds: string[]): Prom
 export async function publishTcraRevenueForHouseAWBs(houseAWBIds: string[]): Promise<number> {
   if (houseAWBIds.length === 0) return 0;
 
-  const hawbs = await prisma.houseAWB.findMany({
-    where: { id: { in: houseAWBIds }, deletedAt: null },
-    select: {
-      id: true,
-      trackingNumber: true,
-      billingRecords: {
-        where: {
-          deletedAt: null,
-          OR: [{ status: "PAID" }, { status: "PARTIAL_PAID" }, { paidAmount: { gt: 0 } }],
-        },
-        orderBy: { createdAt: "desc" },
-        take: 1,
-        select: {
-          id: true,
-          totalAmount: true,
-          paidAmount: true,
-          currency: true,
-          billingCharges: { select: { type: true, amount: true, currency: true } },
-        },
-      },
-    },
-  });
-
+  const hawbs = await outbox<Shipment[]>("shipments", { ids: houseAWBIds, revenue: true });
   let published = 0;
 
   for (const hawb of hawbs) {
@@ -269,25 +217,27 @@ export async function publishTcraRevenueForHouseAWBs(houseAWBIds: string[]): Pro
     // report the paid amount as a single fee so partial payments are visible.
     const fullyPaid = paidAmount <= 0 || totalAmount <= 0 || paidAmount >= totalAmount;
     const lines = fullyPaid
-      ? record.billingCharges.filter((charge) => Number.isFinite(charge.amount) && charge.amount > 0)
+      ? record.billingCharges.filter(
+          (charge) => Number.isFinite(charge.amount) && charge.amount > 0
+        )
       : [];
 
-    const revenueList: TcraRevenue[] = (lines.length > 0 ? lines : [{ type: "FEE", amount, currency }]).map(
-      (charge, index) => ({
-        msgInfo: {
-          timestamp: eventTimestamp,
-          msgId: `${baseSerial}-${String(index + 1).padStart(6, "0")}`,
-          operationCode: TcraOperationCode.REVENUE,
-          operatorCode: TCRA_OPERATOR_CODE,
-        },
-        txnInfo: {
-          eventTimestamp,
-          revenueTypeCode: toChargeType(charge.type).toUpperCase(),
-          revenueCategory: DEFAULT_REVENUE_CATEGORY,
-          amount: toMoneyAmount(charge.amount),
-        },
-      }),
-    );
+    const revenueList: TcraRevenue[] = (
+      lines.length > 0 ? lines : [{ type: "FEE", amount, currency }]
+    ).map((charge, index) => ({
+      msgInfo: {
+        timestamp: eventTimestamp,
+        msgId: `${baseSerial}-${String(index + 1).padStart(6, "0")}`,
+        operationCode: TcraOperationCode.REVENUE,
+        operatorCode: TCRA_OPERATOR_CODE,
+      },
+      txnInfo: {
+        eventTimestamp,
+        revenueTypeCode: toChargeType(charge.type).toUpperCase(),
+        revenueCategory: DEFAULT_REVENUE_CATEGORY,
+        amount: toMoneyAmount(charge.amount),
+      },
+    }));
 
     try {
       await enqueueEvent({
@@ -305,3 +255,18 @@ export async function publishTcraRevenueForHouseAWBs(houseAWBIds: string[]): Pro
 
   return published;
 }
+
+type Station = { code: string; name: string };
+type Shipment = {
+  id: string;
+  trackingNumber: string;
+  cargoStatus: string;
+  masterAWB?: { originStation: Station; destinationStation: Station };
+  billingRecords: {
+    id: string;
+    totalAmount: number;
+    paidAmount: number;
+    currency: string;
+    billingCharges: { type: string; amount: number; currency: string }[];
+  }[];
+};

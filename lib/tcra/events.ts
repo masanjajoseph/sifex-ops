@@ -1,12 +1,15 @@
-import { eventBus, createEvent, EventType } from "@/lib/events";
-import { Prisma } from "@prisma/client";
+import { eventBus, createEvent } from "@/lib/events/event-bus";
+import { EventType } from "@/lib/events/event-types";
+import type { Prisma } from "@prisma/client";
 import { CargoStatus } from "@/types/cargo-domain";
 import { enqueueEvent } from "./queue";
 import { toTcraTimestamp } from "./time";
 import { resolveTcraEventGeography, type TcraEventGeography } from "./locations";
 import { TcraOperationCode, TcraStatusCode, TCRA_OPERATOR_CODE } from "./types";
 
-export const STATUS_MAP: Partial<Record<CargoStatus, { operationCode: TcraOperationCode; status: TcraStatusCode }>> = {
+export const STATUS_MAP: Partial<
+  Record<CargoStatus, { operationCode: TcraOperationCode; status: TcraStatusCode }>
+> = {
   [CargoStatus.ACCEPTED]: {
     operationCode: TcraOperationCode.ACCEPTANCE,
     status: TcraStatusCode.ACCEPTED,
@@ -42,7 +45,16 @@ function nextSerial(): string {
 
 export function subscribeToEvents() {
   eventBus.subscribe(EventType.SHIPMENT_STATUS_CHANGED, async (event) => {
-    const { trackingNumber, cargoStatus, postedBranch, destinationBranch, locality, serviceCode, serviceTypeCode, charges } = event.payload as Record<string, any>;
+    const {
+      trackingNumber,
+      cargoStatus,
+      postedBranch,
+      destinationBranch,
+      locality,
+      serviceCode,
+      serviceTypeCode,
+      charges,
+    } = event.payload as Record<string, any>;
     const houseAWBId = event.aggregateId;
 
     const mapped = STATUS_MAP[cargoStatus as CargoStatus];
@@ -94,7 +106,9 @@ export function subscribeToEvents() {
   });
 }
 
-function inferLocality(geo: TcraEventGeography): "international_incoming" | "international_outgoing" | "local" {
+function inferLocality(
+  geo: TcraEventGeography
+): "international_incoming" | "international_outgoing" | "local" {
   if (geo.postedRegion === "Unknown" || geo.destinationRegion === "Unknown") return "local";
   if (geo.postedRegion === geo.destinationRegion) return "local";
   return geo.destinationRegion === "TZ" ? "international_incoming" : "international_outgoing";

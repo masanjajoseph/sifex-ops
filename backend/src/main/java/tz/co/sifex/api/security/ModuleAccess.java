@@ -11,6 +11,13 @@ final class ModuleAccess {
         String resource = parts[0];
         String id = parts.length > 1 ? parts[1] : "";
         boolean read = "GET".equals(method) || "HEAD".equals(method);
+        if (resource.equals("rules")) return read && user.hasPermission("settings.view");
+        if (resource.equals("inbox")) return read;
+        if (resource.equals("activity-feed")) return read && user.hasPermission("audit.view");
+        if (Set.of("jobs","batch").contains(resource)) return false;
+        if (Set.of("documents","sla","queues","escalations").contains(resource)) return user.hasPermission(resource+(read?".view":".update"));
+        if (resource.equals("assignments") && !read) return user.hasPermission("delivery.assign");
+        if (resource.equals("accept")) return user.hasPermission("export.create");
         if (resource.equals("settings") || (!read && Set.of("stations","currencies","exchange-rates","freight-rates","airlines","awb-types").contains(resource))) return false;
         if (Set.of("user","auth","health","version","notifications","workflow","workflow-progress","timeline").contains(resource)) return true;
         if ("tracking".equals(resource) && id.isEmpty() && read) return true;
@@ -30,10 +37,11 @@ final class ModuleAccess {
         String area = switch (resource) {
             case "master-awbs" -> "master-awb";
             case "house-awbs" -> "house-awb";
-            case "delivery-tasks","deliveries","delivery-notes","riders" -> "delivery";
+            case "assignments","delivery-tasks","deliveries","delivery-notes","riders" -> "delivery";
             case "departments","positions" -> "hr";
             case "permissions" -> "roles";
-            case "kpi","executive","operations" -> "reports";
+            case "scans","barcode" -> "tracking";
+            case "analytics","kpi","executive","operations" -> "reports";
             case "stations","currencies","exchange-rates","freight-rates","airlines" -> "settings";
             default -> resource;
         };

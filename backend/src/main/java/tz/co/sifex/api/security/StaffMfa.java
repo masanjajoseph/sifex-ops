@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Locale;
 import javax.crypto.Cipher;
@@ -29,22 +30,76 @@ public class StaffMfa {
         this.encryptionKey = encryptionKey;
     }
 
+    private final SecureRandom random = new SecureRandom();
+
+    /** 160 bits, encoded for standard authenticator apps without padding. */
+    private String base32(byte[] bytes) {
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        StringBuilder result = new StringBuilder();
+        int buffer = 0, bits = 0;
+        for (byte b : bytes) {
+            buffer = (buffer << 8) | (b & 255);
+            bits += 8;
+            while (bits >= 5) {
+                bits -= 5;
+                result.append(alphabet.charAt((buffer >>> bits) & 31));
+            }
+        }
+        return result.toString();
+    }
+
+    @Transactional
+    public String prepare(String id, boolean replacement) throws GeneralSecurityException {
+        byte[] secret = new byte[20], iv = new byte[12];
+        random.nextBytes(secret);
+        random.nextBytes(iv);
+        var digest = MessageDigest.getInstance("SHA-256");
+        byte[] key = digest.digest(("sifex/staff-mfa/v1:" + encryptionKey).getBytes(StandardCharsets.UTF_8));
+        var cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+        cipher.updateAAD(id.getBytes(StandardCharsets.UTF_8));
+        byte[] encoded = ByteBuffer.allocate(48).put(iv).put(cipher.doFinal(secret)).array();
+        var params = new MapSqlParameterSource("id", id).addValue("secret", Base64.getEncoder().encodeToString(encoded));
+        int count = jdbc.update(replacement ? """
+                update staff_mfa set replacement=:secret, replace_until=now()+interval '10 minutes'
+                where user_id=:id::uuid and pending_until is null
+                """ : """
+                insert into staff_mfa(user_id,encrypted_secret,pending_until)
+                values (:id::uuid,:secret,now()+interval '10 minutes')
+                on conflict(user_id) do update set encrypted_secret=excluded.encrypted_secret,
+                    pending_until=excluded.pending_until
+                where staff_mfa.pending_until is not null and
+                    (staff_mfa.blocked_until is null or staff_mfa.blocked_until <= now())
+                """, params);
+        return count == 1 ? base32(secret) : null;
+    }
+
+    @Transactional
+    public boolean confirmReplacement(String id, String code) {
+        return verifyCode(id, code, true);
+    }
+
     // Commit failed-attempt counters even when the surrounding login is rejected.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean verify(String id, String code) {
+        return verifyCode(id, code, false);
+    }
+
+    private boolean verifyCode(String id, String code, boolean replacement) {
         if (code == null || !code.matches("[0-9]{6}")) return false;
         var params = new MapSqlParameterSource("id", id);
         var rows = jdbc.queryForList("""
-            select encrypted_secret, last_step from staff_mfa
-            where user_id=:id::uuid and pending_until is null
+            select encrypted_secret, replacement, replace_until>now() as valid, last_step from staff_mfa
+            where user_id=:id::uuid and (pending_until is null or pending_until>now())
               and (blocked_until is null or blocked_until <= now()) for update
             """, params);
         if (rows.isEmpty()) return false;
         var row = rows.getFirst();
-        long last = ((Number) row.get("last_step")).longValue();
+        if (replacement && (!Boolean.TRUE.equals(row.get("valid")) || row.get("replacement")==null)) return false;
+        long last = replacement ? -1 : ((Number) row.get("last_step")).longValue();
         long current = System.currentTimeMillis() / 30000;
         try {
-            byte[] bytes = Base64.getDecoder().decode((String) row.get("encrypted_secret"));
+            byte[] bytes = Base64.getDecoder().decode((String) row.get(replacement ? "replacement" : "encrypted_secret"));
             var digest = MessageDigest.getInstance("SHA-256");
             byte[] key = digest.digest(("sifex/staff-mfa/v1:" + encryptionKey).getBytes(StandardCharsets.UTF_8));
             var cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -54,7 +109,11 @@ public class StaffMfa {
             byte[] secret = cipher.doFinal(bytes, 12, bytes.length - 12);
             for (long step : new long[]{current, current - 1, current + 1}) {
                 if (step <= last || !MessageDigest.isEqual(totp(secret, step), code.getBytes(StandardCharsets.US_ASCII))) continue;
-                jdbc.update("update staff_mfa set last_step=:step, failures=0, blocked_until=null where user_id=:id::uuid",
+                if (replacement) {
+                    jdbc.update("update staff_mfa set encrypted_secret=replacement,replacement=null,replace_until=null where user_id=:id::uuid",params);
+                    jdbc.update("insert into audit_logs(user_id,action,entity,entity_id) values (:id::uuid,'CHANGE_DEVICE','StaffMfa',:id::uuid)",params);
+                }
+                jdbc.update("update staff_mfa set pending_until=null, last_step=:step, failures=0, blocked_until=null where user_id=:id::uuid",
                         params.addValue("step", step));
                 return true;
             }

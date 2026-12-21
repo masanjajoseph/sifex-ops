@@ -1,21 +1,14 @@
-import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
-
+import { springApiFetch } from "@/lib/spring-api";
 export const dynamic = "force-dynamic";
-
 export async function GET() {
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    return NextResponse.json({
-      status: "healthy",
+  const { data, status } = await springApiFetch("/actuator/health");
+  const healthy = status === 200 && data?.status === "UP";
+  return Response.json(
+    {
+      status: healthy ? "healthy" : "unhealthy",
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
-    });
-  } catch (error) {
-    return NextResponse.json({
-      status: "unhealthy",
-      timestamp: new Date().toISOString(),
-      error: (error as Error).message,
-    }, { status: 503 });
-  }
+    },
+    { status: healthy ? 200 : 503 }
+  );
 }
