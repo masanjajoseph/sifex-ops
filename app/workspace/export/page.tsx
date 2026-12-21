@@ -112,7 +112,7 @@ function QuickActionBar({
 }) {
   const actions: Record<string, QuickAction[]> = {
     ACCEPTED: [
-      { label: 'Loaded', icon: Package, variant: 'default', action: 'ASSIGN_HAWB' },
+      { label: 'Start Load', icon: Package, variant: 'default', action: 'ASSIGN_HAWB' },
       { label: 'View Cargo', icon: Package, variant: 'outline', action: 'VIEW_CARGO' },
     ],
     LOADED: [
@@ -131,19 +131,19 @@ function QuickActionBar({
     ],
     // Legacy recovery actions for shipments created before the simplified chain.
     ASSIGNED: [
-      { label: 'Loaded', icon: Package, variant: 'default', action: 'COMPLETE_LOADING' },
+      { label: 'Complete Loading', icon: Package, variant: 'default', action: 'COMPLETE_LOADING' },
     ],
     VALIDATED: [
-      { label: 'Loaded', icon: Package, variant: 'default', action: 'ASSIGN_HAWB' },
+      { label: 'Start Load', icon: Package, variant: 'default', action: 'ASSIGN_HAWB' },
       { label: 'Generate HAWB', icon: FileText, variant: 'outline', action: 'GENERATE_HAWB' },
       { label: 'View Cargo', icon: Package, variant: 'outline', action: 'VIEW_CARGO' },
     ],
     HAWB_GENERATED: [
-      { label: 'Loaded', icon: Package, variant: 'default', action: 'ASSIGN_HAWB' },
+      { label: 'Start Load', icon: Package, variant: 'default', action: 'ASSIGN_HAWB' },
       { label: 'Print Label', icon: Printer, variant: 'outline', action: 'PRINT_LABEL' },
     ],
     LOADING: [
-      { label: 'Loaded', icon: Package, variant: 'default', action: 'COMPLETE_LOADING' },
+      { label: 'Complete Loading', icon: Package, variant: 'default', action: 'COMPLETE_LOADING' },
     ],
     MAWB_ASSIGNED: [
       { label: 'Manifested', icon: FileText, variant: 'default', action: 'GENERATE_MANIFEST' },

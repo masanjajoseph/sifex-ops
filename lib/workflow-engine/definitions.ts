@@ -26,7 +26,7 @@ const exportQuickActions: Record<string, QuickAction[]> = {
   // Simplified SIFEX export flow ------------------------------------------------
   // ACCEPTED (HAWBs not attached to a MAWB) → LOADED → MANIFESTED → DEPARTED → IN_TRANSIT
   [ExportWorkflowStatus.ACCEPTED]: [
-    { id: "load-hawbs", label: "Loaded", action: "ASSIGN_HAWB", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
+    { id: "load-hawbs", label: "Start Load", action: "ASSIGN_HAWB", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
     { id: "edit-mawb", label: "Edit MAWB", action: "EDIT_SHIPMENT", icon: "Edit", variant: "outline", requiresPermission: "export.update" },
   ],
   [ExportWorkflowStatus.LOADED]: [
@@ -41,7 +41,7 @@ const exportQuickActions: Record<string, QuickAction[]> = {
   ],
   // Legacy recovery actions -----------------------------------------------------
   [ExportWorkflowStatus.ASSIGNED]: [
-    { id: "complete-loading-a", label: "Loaded", action: "COMPLETE_LOADING", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
+    { id: "complete-loading-a", label: "Complete Loading", action: "COMPLETE_LOADING", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
   ],
   [ExportWorkflowStatus.DRAFT]: [
     { id: "accept-mawb", label: "Accept MAWB", action: "ACCEPT_MAWB", icon: "CheckCircle", variant: "primary", requiresPermission: "master-awb.update" },
@@ -51,16 +51,16 @@ const exportQuickActions: Record<string, QuickAction[]> = {
     { id: "assign-customer", label: "Assign Customer", action: "ASSIGN_CUSTOMER", icon: "UserPlus", variant: "outline", requiresPermission: "export.update" },
   ],
   [ExportWorkflowStatus.VALIDATED]: [
-    { id: "load-hawbs-v", label: "Loaded", action: "ASSIGN_HAWB", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
+    { id: "load-hawbs-v", label: "Start Load", action: "ASSIGN_HAWB", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
     { id: "generate-hawb", label: "Generate HAWB", action: "GENERATE_HAWB", icon: "FileText", variant: "outline", requiresPermission: "house-awb.create" },
     { id: "view-cargo", label: "View Cargo", action: "VIEW_CARGO", icon: "Package", variant: "ghost" },
   ],
   [ExportWorkflowStatus.HAWB_GENERATED]: [
-    { id: "load-hawbs-h", label: "Loaded", action: "ASSIGN_HAWB", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
+    { id: "load-hawbs-h", label: "Start Load", action: "ASSIGN_HAWB", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
     { id: "print-label", label: "Print Label", action: "PRINT_LABEL", icon: "Printer", variant: "outline", requiresPermission: "master-awb.view" },
   ],
   [ExportWorkflowStatus.LOADING]: [
-    { id: "complete-loading", label: "Loaded", action: "COMPLETE_LOADING", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
+    { id: "complete-loading", label: "Complete Loading", action: "COMPLETE_LOADING", icon: "Package", variant: "primary", requiresPermission: "master-awb.update" },
   ],
   [ExportWorkflowStatus.MAWB_ASSIGNED]: [
     { id: "mark-manifested-legacy", label: "Manifested", action: "GENERATE_MANIFEST", icon: "FileText", variant: "primary", requiresPermission: "master-awb.update" },

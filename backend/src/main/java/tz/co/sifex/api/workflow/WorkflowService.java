@@ -526,11 +526,11 @@ public class WorkflowService {
 
     private String labelFor(String action) {
         return switch (action) {
-            case "ASSIGN_HAWB" -> "Loaded";
+            case "ASSIGN_HAWB" -> "Start Load";
             case "GENERATE_MANIFEST" -> "Manifested";
             case "DEPART_FLIGHT" -> "Departed";
             case "MARK_IN_TRANSIT" -> "In Transit";
-            case "COMPLETE_LOADING" -> "Loaded";
+            case "COMPLETE_LOADING" -> "Complete Loading";
             default -> Arrays.stream(action.toLowerCase(Locale.ROOT).split("_"))
                 .filter(s -> !s.isBlank())
                 .map(s -> Character.toUpperCase(s.charAt(0)) + s.substring(1))
