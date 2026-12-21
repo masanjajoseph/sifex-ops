@@ -118,5 +118,8 @@ export function useSigningPin() {
       </form>
     </dialog>
   );
-  return { ask, dialog };
+  function cancelPin() {
+    if (resolve.current) finish(null);
+  }
+  return { ask, dialog, cancelPin };
 }

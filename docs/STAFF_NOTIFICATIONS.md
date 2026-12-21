@@ -16,9 +16,13 @@ The server checks the stage, owner and current grants again on every action. A r
 
 Each change archives earlier alerts for that request. The next alert and request are saved in one transaction. If no eligible reviewer exists, the request stays in the corresponding queue. Assign an eligible reviewer and have them open the queue. Alerts are created at transition time.
 
+## Changes to permissions
+
+The database archives review alerts when the last matching grant is removed. The check runs at commit so replacing a role in one transaction preserves valid alerts. Applicants retain their personal notices. An open request rechecks access on focus, on reconnect and every 30 seconds while visible. Loss of access closes the form and cancels PIN entry. The API checks permissions again before signing. Rejection requires the stage shown to the reviewer.
+
 ## Deployment
 
-1. Install locked dependencies. Apply the office forms and request notifications migrations using the project's migration process. Run `npx prisma generate` and restart Next.js.
+1. Install locked dependencies. Apply the office forms, request notifications and staff alert access migrations using the project's migration process. Run `npx prisma generate` and restart Next.js.
 2. Assign leave supervisors the Leave supervisor role. Check the remaining grants in the table. No application permission needs to be added to staff.
 3. For device push, generate one VAPID pair per environment using `npx web-push generate-vapid-keys`. Store `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (an operator mailto address) in the server environment. Keep the private key out of source control. Use the same pair across replicas.
 4. Serve the app over HTTPS or localhost, allowing the root service worker. In development set `NEXT_PUBLIC_ENABLE_PWA=true`. Hosted previews that block service workers support the inbox only.

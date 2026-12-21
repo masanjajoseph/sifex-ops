@@ -130,7 +130,12 @@ const command = z.intersection(
       id: z.string().uuid(),
       action: z.enum(['SUPERVISE', 'REVIEW', 'AUTHORIZE', 'SIGN', 'RECEIVE']),
     }),
-    z.object({ id: z.string().uuid(), action: z.literal('REJECT'), note: z.string().trim().min(3).max(500) }),
+    z.object({
+      id: z.string().uuid(),
+      action: z.literal('REJECT'),
+      expectedStage: z.enum(['SUPERVISOR', 'HR', 'FINANCE', 'EXECUTIVE', 'ACCOUNTANT']),
+      note: z.string().trim().min(3).max(500),
+    }),
     z.object({
       id: z.string().uuid(),
       action: z.literal('PAY'),
@@ -191,7 +196,9 @@ export async function GET(req: Request) {
     if (!z.string().uuid().safeParse(id).success) return fail('Invalid request');
     const row = await prisma.staffRequest.findFirst({ where: { ...where, id } });
     if (!row) return fail('Request not found', 404);
-    return reply({ ...row, actions: decision(row, user.id, grants)?.actions ?? [] });
+    const actions = decision(row, user.id, grants)?.actions ?? [];
+    if (q.get('check') === '1') return reply({ status: row.status, actions });
+    return reply({ ...row, actions });
   }
   const rows = await prisma.staffRequest.findMany({
     where,
@@ -232,17 +239,24 @@ export async function POST(req: Request) {
             signaturePin: true,
             firstName: true,
             lastName: true,
-            userRoles: {
-              select: {
-                role: { select: { rolePermissions: { select: { permission: { select: { code: true } } } } } },
-              },
-            },
           },
         });
         if (!actor) return fail('Inactive staff account.', 403);
         // Any active staff member can apply for themselves. Privileged actions require
         // current server-side grants, never a caller-provided role, owner or status.
-        const grants = actor.userRoles.flatMap((r) => r.role.rolePermissions.map((p) => p.permission.code));
+        const grants =
+          data.action === 'SUBMIT'
+            ? []
+            : (
+                await tx.$queryRaw<{ code: string }[]>`
+          SELECT p.code FROM user_roles ur
+          JOIN role_permissions rp ON rp.role_id=ur.role_id
+          JOIN permissions p ON p.id=rp.permission_id
+          WHERE ur.user_id=${id}::uuid AND p.code IN
+            ('hr.supervise','hr.leave','finance.review','finance.authorize','finance.sign','finance.pay')
+          FOR SHARE OF ur,rp,p
+        `
+              ).map((p) => p.code);
         if ((data.action === 'EXPENSE' || data.action === 'SETTLE') && !grants.includes('finance.pay'))
           return fail('Accountant permission required.', 403);
         if (!actor.signatureImage || !actor.signaturePin)
@@ -377,6 +391,10 @@ export async function POST(req: Request) {
           const gate = decision(row, id, grants);
           if (!gate?.actions.includes(data.action))
             return fail('This action is not available to you at this stage.', 403);
+          // REJECT is available in multiple stages. A stale tab must never decline
+          // a different review from the one displayed when the PIN was entered.
+          if (data.action === 'REJECT' && data.expectedStage !== row.status)
+            return fail('Request changed. Review the current stage before signing.', 409);
           oldStatus = row.status;
           const seal =
             data.action === 'SIGN' ? await tx.companySeal.findUnique({ where: { id: 'payments' } }) : null;

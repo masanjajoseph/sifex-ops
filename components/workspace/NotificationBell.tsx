@@ -105,6 +105,10 @@ export function NotificationBell({ open, toggle }: { open: boolean; toggle: (v: 
     if (document.hidden) return;
     try {
       const r = await fetch(endpoint + '?limit=50', { cache: 'no-store' });
+      if (r.status === 401 || r.status === 403) {
+        setItems([]);
+        setCount(0);
+      }
       if (!r.ok) throw Error();
       const { data } = await r.json();
       setItems(data.notifications);

@@ -30,7 +30,7 @@ test('notifications follow the individual supervisor, stage permission and appli
     const grants: Record<string, string[]> = {
       'hr.supervise': ['lead', 'other', 'self'],
       'hr.leave': ['hr', 'lead', 'self'],
-      'finance.review': ['finance', 'self'],
+      'finance.review': ['finance', 'finance', 'self'],
       'finance.authorize': ['director', 'self'],
       'finance.sign': ['ac', 'director', 'self'],
       'finance.pay': ['ac', 'director', 'self'],
@@ -38,12 +38,9 @@ test('notifications follow the individual supervisor, stage permission and appli
     let data: { userId: string; deepLink: string; message: string }[] = [];
     const tx = {
       user: {
-        findMany: async ({ where }: any) =>
-          (where.id
-            ? [where.id]
-            : grants[where.userRoles.some.role.rolePermissions.some.permission.code]
-          ).map((id: string) => ({ id })),
+        findMany: async ({ where }: { where: { id: string } }) => [{ id: where.id }],
       },
+      $queryRaw: async (_query: TemplateStringsArray, code: string) => grants[code].map((id) => ({ id })),
       notification: {
         updateMany: async () => {},
         createMany: async (args: any) => {

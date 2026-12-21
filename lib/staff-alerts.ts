@@ -13,20 +13,21 @@ export async function createAlerts(tx: Prisma.TransactionClient, row: StaffReque
     where: { entityType: 'StaffRequest', entityId: row.id, archivedAt: null },
     data: { archivedAt: new Date() },
   });
-  const users = await tx.user.findMany({
-    where: {
-      status: 'ACTIVE',
-      deletedAt: null,
-      ...(mine
-        ? { id: row.owner }
-        : {
-            userRoles: {
-              some: { role: { rolePermissions: { some: { permission: { code: permission } } } } },
-            },
-          }),
-    },
-    select: { id: true },
-  });
+  // Keep grants valid through commit so concurrent revocations see the new alert.
+  const recipients = mine
+    ? await tx.user.findMany({
+        where: { status: 'ACTIVE', deletedAt: null, id: row.owner },
+        select: { id: true },
+      })
+    : await tx.$queryRaw<{ id: string }[]>`
+        SELECT ur.user_id::text AS id FROM user_roles ur
+        JOIN role_permissions rp ON rp.role_id=ur.role_id
+        JOIN permissions p ON p.id=rp.permission_id
+        JOIN users u ON u.id=ur.user_id
+        WHERE p.code=${permission} AND u.status='ACTIVE' AND u.deleted_at IS NULL
+        FOR SHARE OF ur,rp,p
+      `;
+  const users = [...new Map(recipients.map((u) => [u.id, u])).values()];
   const alerts = users
     .filter((u) => mine || transition({ status, owner: row.owner, history }, u.id, [permission!]))
     .map((u) => ({
@@ -39,6 +40,7 @@ export async function createAlerts(tx: Prisma.TransactionClient, row: StaffReque
           : 'View the decision on your request.'
         : 'Open request #' + row.id.slice(0, 8).toUpperCase() + ' to review and sign.',
       type: 'STAFF_REQUEST',
+      metadata: mine ? {} : { requiredPermission: permission! },
       category: 'WORKFLOW',
       entityType: 'StaffRequest',
       entityId: row.id,

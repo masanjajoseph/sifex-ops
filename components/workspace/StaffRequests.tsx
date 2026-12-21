@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useSigningPin } from '@/components/ui/SigningPin';
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useRef, useEffect, useState, type FormEvent } from 'react';
+import { useEffectEvent, useCallback, useRef, useEffect, useState, type FormEvent } from 'react';
 import {
   Banknote,
   CalendarDays,
@@ -64,7 +64,7 @@ function Badge({ status }: { status: RecordView['status'] }) {
   );
 }
 export function StaffRequests({ scope }: { scope: keyof typeof names }) {
-  const { ask, dialog } = useSigningPin();
+  const { ask, dialog, cancelPin } = useSigningPin();
   const [expenses, setExpenses] = useState(false);
   const staff = scope === 'staff';
   const [rows, setRows] = useState<RecordView[]>([]),
@@ -111,6 +111,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
     setLoading(true);
     try {
       const r = await fetch(url, { cache: 'no-store' });
+      if (r.status === 401 || r.status === 403) setRows([]);
       if (!r.ok) throw Error();
       setRows(await r.json());
     } catch {
@@ -163,6 +164,53 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
       if (version === currentOpen.current) setBusy(false);
     }
   }
+  // Only fetch status and current actions while a signed document is visible.
+  // Ignore delayed responses after switching documents or submitting a decision.
+  const checkAccess = useEffectEvent(async (signal: AbortSignal) => {
+    if (!selected || busy || document.hidden || !navigator.onLine) return;
+    const revision = currentOpen.current;
+    try {
+      const r = await fetch(url + '&id=' + selected.id + '&check=1', { cache: 'no-store', signal });
+      const state = r.ok ? await r.json() : null;
+      if (signal.aborted || revision !== currentOpen.current) return;
+      if ([401, 403, 404].includes(r.status)) {
+        cancelPin();
+        setSelected(null);
+        setRows([]);
+        setAction(null);
+        setMessage('');
+        setError('Access to this request has changed. Refresh to check your permissions.');
+        window.dispatchEvent(new Event('sifex-inbox-change'));
+      } else if (
+        state &&
+        (state.status !== selected.status || state.actions.join() !== selected.actions.join())
+      ) {
+        cancelPin();
+        setAction(null);
+        setMessage('Request updated. Review the current decision.');
+        void open(selected.id);
+        void load();
+      }
+    } catch {
+      /* Temporary connection loss does not discard the open form. */
+    }
+  });
+  useEffect(() => {
+    if (!selected || busy || expenses) return;
+    const controller = new AbortController();
+    const check = () => void checkAccess(controller.signal);
+    const timer = setInterval(check, 30000);
+    window.addEventListener('focus', check);
+    window.addEventListener('online', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      window.removeEventListener('focus', check);
+      window.removeEventListener('online', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [selected, busy, expenses]);
   async function sign(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
@@ -189,7 +237,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
     const payload = {
       details,
       ...fields,
-      ...(kind ? { kind, action: 'SUBMIT' } : { id: selected?.id, action }),
+      ...(kind ? { kind, action: 'SUBMIT' } : { id: selected?.id, action, expectedStage: selected?.status }),
       ...(fields.amount ? { amount: Number(fields.amount) } : {}),
     };
     if (!navigator.onLine) return setError('Reconnect to sign. Your form is still open.');
@@ -213,6 +261,10 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
       });
       const d = await r.json();
       if (!r.ok) {
+        if (selected && [401, 403, 404, 409].includes(r.status) && d.error !== 'Incorrect signing PIN.') {
+          await open(selected.id);
+          await load();
+        }
         setError(d.error || 'Unable to sign.');
         return;
       }
