@@ -5,23 +5,25 @@ const JWT_SECRET = process.env.SIFEX_JWT_SECRET || process.env.AUTH_SECRET || ""
 
 function getSecret() {
   const bytes = new TextEncoder().encode(JWT_SECRET);
-  if (bytes.length >= 32) return bytes;
-  const padded = new Uint8Array(32);
-  padded.set(bytes);
-  return padded;
-}
-
-export function isSpringApiEnabled() {
-  return Boolean(SPRING_API_URL);
+  if (bytes.length < 32) throw new Error("Spring JWT secret must be at least 32 bytes");
+  return bytes;
 }
 
 export async function springApiFetch<T = any>(
   path: string,
   init: RequestInit & {
-    user?: { id?: string; email?: string | null; permissions?: string[]; roles?: string[]; departmentId?: string | null; branchId?: string | null };
+    user?: {
+      id?: string;
+      email?: string | null;
+      permissions?: string[];
+      roles?: string[];
+      departmentId?: string | null;
+      branchId?: string | null;
+    };
   } = {},
 ): Promise<{ status: number; data: T }> {
-  if (!SPRING_API_URL) throw new Error("SPRING_API_URL is not configured");
+  const unavailable = () => ({ status: 503, data: { success: false, error: "Service unavailable" } as T });
+  if (!SPRING_API_URL) return unavailable();
 
   const headers = new Headers(init.headers);
   headers.set("Content-Type", "application/json");
@@ -45,9 +47,25 @@ export async function springApiFetch<T = any>(
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const res = await fetch(`${SPRING_API_URL}${path}`, { ...init, headers, cache: "no-store" });
+  let res: Response;
+  try {
+    res = await fetch(`${SPRING_API_URL}${path}`, {
+      ...init,
+      headers,
+      cache: "no-store",
+      redirect: "error",
+      signal: init.signal ?? AbortSignal.timeout(60_000),
+    });
+  } catch {
+    // Never replay writes locally, even if a timeout leaves the result unknown.
+    return unavailable();
+  }
   const text = await res.text();
   let data: any = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
   return { status: res.status, data };
 }

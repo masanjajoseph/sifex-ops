@@ -28,7 +28,10 @@ public class ExchangeRateController {
                 select id::text as id, base_currency as "baseCurrency", rates, source, valid_at as "validAt", created_at as "createdAt"
                 from exchange_rate_snapshots order by valid_at desc limit 1
                 """, new MapSqlParameterSource());
-        return ResponseEntity.ok(Map.of("success", true, "data", rows.isEmpty() ? null : normalize(rows.get(0))));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("data", rows.isEmpty() ? null : normalize(rows.get(0)));
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping

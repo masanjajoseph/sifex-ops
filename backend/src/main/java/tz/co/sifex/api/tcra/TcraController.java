@@ -7,6 +7,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import tz.co.sifex.api.security.AuthenticatedUser;
 
+import org.springframework.transaction.annotation.Transactional;
+import tz.co.sifex.api.audit.AuditService;
 import java.util.*;
 
 /** TCRA audit/outbox visibility. Transmission stays in the TCRA worker until its signed client is moved as one unit. */
@@ -15,7 +17,40 @@ import java.util.*;
 public class TcraController {
     private static final Set<String> OUTBOX_STATUSES=Set.of("PENDING","PROCESSING","SENT","FAILED");
     private final NamedParameterJdbcTemplate jdbc;
-    public TcraController(NamedParameterJdbcTemplate jdbc){this.jdbc=jdbc;}
+    private final AuditService audit;
+
+    public TcraController(NamedParameterJdbcTemplate jdbc, AuditService audit) {
+        this.jdbc = jdbc;
+        this.audit = audit;
+    }
+
+    @PostMapping("/outbox")
+    @Transactional
+    public ResponseEntity<?> retry(@RequestBody Map<String, Object> body, Authentication authentication) {
+        AuthenticatedUser user = user(authentication);
+        if (user == null) return unauth();
+        if (!user.hasPermission("tcra.retry")) return forbidden();
+        if (!"retry".equals(body.get("action"))) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid action"));
+        }
+        UUID id = null;
+        if (body.containsKey("id")) {
+            try {
+                id = UUID.fromString(String.valueOf(body.get("id")));
+            } catch (IllegalArgumentException invalid) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Invalid outbox ID"));
+            }
+        }
+        var ids = jdbc.queryForList("""
+                update tcra_outbox set status='PENDING', error=null, attempts=0, updated_at=now()
+                where status='FAILED' and (:id::uuid is null or id=:id::uuid)
+                returning id::text
+                """, new MapSqlParameterSource("id", id), String.class);
+        for (String item : ids) {
+            audit.record(user.userId(), "RETRY", "TcraOutbox", item, user.departmentId(), Map.of());
+        }
+        return ResponseEntity.ok(Map.of("queued", ids.size()));
+    }
 
     @GetMapping("/outbox") public ResponseEntity<?> outbox(@RequestParam(required=false)String status,@RequestParam(defaultValue="1")int page,@RequestParam(defaultValue="50")int limit,Authentication authentication){
         AuthenticatedUser user=user(authentication);if(user==null)return unauth();if(!user.hasPermission("tcra.view"))return forbidden();

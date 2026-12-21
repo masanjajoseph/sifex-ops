@@ -146,12 +146,58 @@ public class BillingController {
         return ResponseEntity.ok(Map.of("success", true, "data", out));
     }
 
+    // The parent transaction locks the HAWB before issuing a single freight invoice.
+    private ResponseEntity<?> issueStoredFreight(String number, AuthenticatedUser user) {
+        UUID invoice = UUID.randomUUID();
+        var params = new MapSqlParameterSource("number", number.trim())
+                .addValue("invoice", invoice).addValue("actor", UUID.fromString(user.userId()));
+        var houses = jdbc.queryForList("""
+                select id from house_awbs
+                where house_awb_number=:number and deleted_at is null
+                  and workflow_stage='WAREHOUSE' and workflow_status='STORED'
+                  and billing_status='NOT_BILLED' and freight > 0
+                for update
+                """, params, UUID.class);
+        if (houses.isEmpty()) {
+            return ResponseEntity.status(409).body(Map.of("error", "Use a stored, unbilled HAWB with a freight amount."));
+        }
+        params.addValue("house", houses.getFirst());
+        int created = jdbc.update("""
+                insert into billing_records (id, created_by_id, house_awb_id, master_awb_id, customer_id,
+                    total_amount, remaining_amount, paid_amount, currency, status, invoiced_at, updated_at)
+                select :invoice, :actor, h.id, h.master_awb_id,
+                    case when h.payment_mode='PP' then h.shipper_id else h.receiver_id end,
+                    h.freight, h.freight, 0, h.currency, 'WAITING_PAYMENT', now(), now()
+                from house_awbs h where h.id=:house and not exists (
+                    select 1 from billing_records where house_awb_id=:house and deleted_at is null
+                )
+                """, params);
+        if (created == 0) return ResponseEntity.status(409).body(Map.of("error", "An invoice already exists."));
+        jdbc.update("""
+                insert into billing_charges (billing_record_id, type, amount, currency, description)
+                select :invoice, 'AIRLINE_FREIGHT', freight, currency,
+                    concat('Air freight (', freight_rate, '/kg × ', chargeable_weight, ' kg)')
+                from house_awbs where id=:house
+                """, params);
+        jdbc.update("update house_awbs set billing_status='WAITING_PAYMENT', updated_at=now() where id=:house", params);
+        jdbc.update("""
+                insert into audit_logs (user_id, entity, entity_id, action, metadata)
+                values (:actor, 'BillingRecord', :invoice, 'ISSUE_FREIGHT', jsonb_build_object('houseAWBId', :house))
+                """, params);
+        jdbc.update("""
+                insert into shipment_timeline (aggregate_id, aggregate_type, user_id, title, event_type, visibility)
+                values (:house, 'HouseAWB', :actor, 'Freight invoice issued', 'INVOICED', 'CUSTOMER')
+                """, params);
+        return ResponseEntity.status(201).body(Map.of("id", invoice));
+    }
+
     @PostMapping
     @Transactional
     public ResponseEntity<?> create(@RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser user = user(authentication);
         if (user == null) return unauthorized();
         if (!user.hasPermission("billing.create") && !isAdmin(user)) return forbidden();
+        if (body.get("storedHAWB") instanceof String number) return issueStoredFreight(number, user);
         String houseAWBId = s(body.get("houseAWBId"));
         if (houseAWBId == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "houseAWBId is required"));
 

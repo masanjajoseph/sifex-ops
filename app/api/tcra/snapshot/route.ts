@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { SNAPSHOT_OPERATIONS, runSnapshotCycle, tcraDayWindow } from "@/lib/tcra/snapshot";
 import { TcraOperationCode } from "@/lib/tcra/types";
-import { isSpringApiEnabled, springApiFetch } from "@/lib/spring-api";
+import { springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -24,31 +23,11 @@ export async function GET(request: NextRequest) {
   if (!can(session, "tcra.view")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  if (isSpringApiEnabled()) {
-    const spring = await springApiFetch(`/api/v2/tcra/snapshot${request.nextUrl.search}`, { method: "GET", user: { id: session.user.id!, email: session.user.email, permissions: session.user.permissions || [], roles: session.user.roles || [], departmentId: session.user.departmentId || null, branchId: (session.user as any).branchId || null } });
-    return NextResponse.json(spring.data, { status: spring.status });
-  }
-
-  const searchParams = request.nextUrl.searchParams;
-  const operationParam = searchParams.get("operation");
-  const operation = operationParam && ALLOWED_OPERATIONS.has(operationParam) ? operationParam : undefined;
-  const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10) || 1);
-  const limit = Math.min(200, Math.max(1, parseInt(searchParams.get("limit") ?? "50", 10) || 50));
-  const skip = (page - 1) * limit;
-
-  const where = operation ? { operation } : {};
-
-  const [items, total] = await Promise.all([
-    prisma.tcraSnapshotLog.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      skip,
-      take: limit,
-    }),
-    prisma.tcraSnapshotLog.count({ where }),
-  ]);
-
-  return NextResponse.json({ items, total, page, limit });
+  const spring = await springApiFetch(`/api/v2/tcra/snapshot${request.nextUrl.search}`, {
+    method: "GET",
+    user: session.user,
+  });
+  return NextResponse.json(spring.data, { status: spring.status });
 }
 
 export async function POST(request: NextRequest) {

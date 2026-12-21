@@ -1,0 +1,20 @@
+[Unit]
+Description=Sifex persistent Next.js server
+Wants=sifex-api.service
+After=sifex-api.service
+
+[Service]
+User=sifex
+WorkingDirectory=/srv/sifex
+EnvironmentFile=/etc/sifex/web.env
+ExecStartPre=/usr/bin/curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/actuator/health
+ExecStart=/usr/bin/env NODE_ENV=production SPRING_API_URL=http://127.0.0.1:8080 node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
