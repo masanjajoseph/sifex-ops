@@ -1,5 +1,6 @@
 "use client";
 
+import { useSession } from "next-auth/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CloudOff, RefreshCw, Trash2, TriangleAlert, Wifi, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,12 @@ function entityLabel(item: WorkflowOutboxItem): string {
 }
 
 export function OfflineIndicator() {
+  const { data } = useSession();
+  const ownerId = data?.user?.id ?? "";
+  return <AccountOutbox key={ownerId} ownerId={ownerId} />;
+}
+
+function AccountOutbox({ownerId}: {ownerId:string}) {
   const [mounted, setMounted] = useState(false);
   const [online, setOnline] = useState(true);
   const [items, setItems] = useState<WorkflowOutboxItem[]>([]);
@@ -36,18 +43,18 @@ export function OfflineIndicator() {
 
   const refresh = useCallback(async () => {
     try {
-      setItems(await getOutboxItems());
+      setItems(await getOutboxItems(ownerId));
     } catch {
       // IndexedDB may be unavailable in private browsing; fail quietly.
     }
-  }, []);
+  }, [ownerId]);
 
   const sync = useCallback(async () => {
     if (syncingRef.current || (typeof navigator !== "undefined" && !navigator.onLine)) return;
     syncingRef.current = true;
     setSyncing(true);
     try {
-      const result = await flushWorkflowOutbox();
+      const result = await flushWorkflowOutbox(ownerId);
       if (result.synced || result.conflicts || result.failed) {
         const parts = [
           result.synced ? `${result.synced} synced` : null,
@@ -58,11 +65,13 @@ export function OfflineIndicator() {
         setTimeout(() => setLastResult(null), 5000);
       }
       await refresh();
+    } catch {
+      setLastResult("Device storage unavailable");
     } finally {
       syncingRef.current = false;
       setSyncing(false);
     }
-  }, [refresh]);
+  }, [refresh, ownerId]);
 
   useEffect(() => {
     setMounted(true);
@@ -197,7 +206,7 @@ export function OfflineIndicator() {
                         variant="outline"
                         className="h-7 px-2 text-xs"
                         onClick={async () => {
-                          await retryOutboxItem(item.id);
+                          await retryOutboxItem(ownerId, item.id);
                           await sync();
                         }}
                       >
@@ -209,7 +218,7 @@ export function OfflineIndicator() {
                       variant="ghost"
                       className="h-7 px-2 text-xs"
                       onClick={async () => {
-                        await removeOutboxItem(item.id);
+                        await removeOutboxItem(ownerId, item.id);
                         await refresh();
                       }}
                     >

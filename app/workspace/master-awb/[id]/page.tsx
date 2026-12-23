@@ -13,7 +13,8 @@ import { Button } from '@/components/ui/button';
 import { SkeletonCard } from '@/components/ui/Skeleton';
 import { WorkflowProgress } from '@/components/cargo/WorkflowProgress';
 import { cn } from '@/lib/utils';
-import { postWorkflowAction } from '@/lib/pwa/workflow-client';
+import { OUTBOX_SYNCED_EVENT } from '@/lib/pwa/outbox';
+import { useWorkflowAction } from '@/lib/pwa/workflow-client';
 
 interface ShipmentDetail {
   id: string;
@@ -90,6 +91,7 @@ const statusVariant = (s: string) => {
 
 
 export default function MasterAWBDtailPage() {
+  const postWorkflowAction = useWorkflowAction();
   const params = useParams();
   const router = useRouter();
   const [shipment, setShipment] = useState<ShipmentDetail | null>(null);
@@ -135,6 +137,11 @@ export default function MasterAWBDtailPage() {
   };
 
   useEffect(() => { void fetchDetail(); }, [params.id]);
+  useEffect(() => {
+    const onSynced = () => { void fetchDetail(true); };
+    window.addEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+  }, [params.id]);
 
   const handleAction = async (workflowAction: WorkflowAction) => {
     if (!shipment || activeAction) return;

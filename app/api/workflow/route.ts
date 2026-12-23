@@ -27,7 +27,9 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   if (!session?.user) return apiError(new Error("Unauthorized"), 401);
 
   const body = await req.json();
-  const { entityType, entityId, action, metadata, locationId } = body;
+  const { entityType, entityId, action, metadata, locationId, requestId, ownerId } = body;
+  if ((requestId || ownerId) && ownerId !== session.user.id)
+    return apiError(new Error("Sign in with the account that saved this action."), 403);
 
   if (!entityType || !entityId || !action) {
     return apiError(
@@ -52,9 +54,16 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   const state = await springApiFetch("/api/v2/workflow", {
     method: "POST",
     user: session.user,
-    body: JSON.stringify({ entityType, entityId, action: "GET_ACTIONS" }),
+    body: JSON.stringify({
+      entityType,
+      entityId,
+      action: "GET_ACTIONS",
+      requestId,
+      pendingAction: action,
+    }),
   });
   if (state.status !== 200) return NextResponse.json(state.data, { status: state.status });
+  if (state.data.data.replayed) return NextResponse.json(state.data);
   const currentStatus: string = state.data.data.status;
   const module =
     entityType === "DeliveryTask" || entityType === "DeliveryAssignment"
@@ -100,7 +109,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
 
   const spring = await springApiFetch("/api/v2/workflow", {
     method: "POST",
-    body: JSON.stringify({ entityType, entityId, action, metadata, locationId }),
+    body: JSON.stringify({ entityType, entityId, action, metadata, locationId, requestId }),
     user: session.user,
   });
   return NextResponse.json(spring.data, { status: spring.status });

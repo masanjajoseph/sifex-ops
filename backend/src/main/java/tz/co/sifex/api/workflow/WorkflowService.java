@@ -35,9 +35,15 @@ public class WorkflowService {
 
     @Transactional
     public Map<String, Object> execute(String entityType, String entityId, String action, AuthenticatedUser user, Map<String, Object> metadata) {
+        return execute(entityType, entityId, action, user, metadata, null);
+    }
+
+    @Transactional
+    public Map<String, Object> execute(String entityType, String entityId, String action,
+            AuthenticatedUser user, Map<String, Object> metadata, UUID requestId) {
         if ("RECEIVE_PAYMENT".equals(action))
             throw new SecurityException("Use the billing payment endpoint with a signing PIN.");
-        return transition(entityType,entityId,action,user,metadata);
+        return transition(entityType,entityId,action,user,metadata,requestId);
     }
 
     /** Only invoked after the billing transaction has persisted the payment. */
@@ -48,11 +54,36 @@ public class WorkflowService {
             select exists(select 1 from billing_records where id=:bill::uuid and master_awb_id=:master::uuid
             and status='PAID' and remaining_amount=0 and signed_by_id is not null and deleted_at is null)
             """,p,Boolean.class))) throw new SecurityException("Confirmed payment required.");
-        transition("MasterAWB",masterId,"RECEIVE_PAYMENT",user,Map.of("billingRecordId",billId,"paymentMethod",method));
+        transition("MasterAWB",masterId,"RECEIVE_PAYMENT",user,Map.of("billingRecordId",billId,"paymentMethod",method),null);
     }
 
-    private Map<String,Object> transition(String entityType,String entityId,String action,AuthenticatedUser user,Map<String,Object> metadata) {
+    // The audit row commits atomically with the transition. Only acknowledge the same
+    // actor, record and action, even when the response to the first attempt was lost.
+    Optional<Map<String,Object>> receipt(UUID requestId, String type, String id, String action, AuthenticatedUser user) {
+        if (requestId == null) return Optional.empty();
+        var params = new MapSqlParameterSource("id", requestId).addValue("actor", user.userId())
+                .addValue("entity", type).addValue("record", id).addValue("action", action);
+        var rows = jdbc.queryForList("""
+                select old_status as "fromStatus", new_status as "newStatus", workflow_stage as "newWorkflowStage",
+                       user_id=:actor::uuid and entity=:entity and entity_id=:record::uuid
+                       and metadata->>'action'=:action as matches
+                from audit_logs where id=:id
+                """,params);
+        if (rows.isEmpty()) return Optional.empty();
+        var result = new LinkedHashMap<>(rows.getFirst());
+        if (!Boolean.TRUE.equals(result.remove("matches"))) throw new IllegalArgumentException("Request ID already used");
+        result.put("success", true);
+        result.put("replayed", true);
+        result.put("entityType", type);
+        result.put("entityId", id);
+        result.put("auditLogId", requestId.toString());
+        return Optional.of(result);
+    }
+
+    private Map<String,Object> transition(String entityType,String entityId,String action,AuthenticatedUser user,Map<String,Object> metadata, UUID requestId) {
         EntityState state = loadState(entityType, entityId, true);
+        var prior = receipt(requestId, entityType, entityId, action, user);
+        if (prior.isPresent()) return prior.get();
         if (state.requiresHandoff(action)) throw new SecurityException("Driver and recipient PINs required.");
         WorkflowTransitionDef transition = WorkflowDefinitions.find(state.status(), action)
                 .orElseThrow(() -> new IllegalArgumentException("No valid transition for status " + state.status() + " and action " + action));
@@ -96,7 +127,7 @@ public class WorkflowService {
             if(changed!=1) throw new IllegalArgumentException("Check assignment and active rider.");
         }
         updateStatus(entityType, entityId, newStatus, newStage, transition.hawbToStatus(), action, state.status());
-        String auditId = insertAudit(entityType, entityId, action, transition, state, user, actionMetadata, newStage);
+        String auditId = insertAudit(entityType, entityId, action, transition, state, user, actionMetadata, newStage, requestId);
         insertTimeline(entityType, entityId, action, transition, state, user, newStage);
 
         String manifestNumber = null;
@@ -487,8 +518,8 @@ public class WorkflowService {
     }
 
     private String insertAudit(String entityType, String entityId, String action, WorkflowTransitionDef transition, EntityState state,
-                               AuthenticatedUser user, Map<String, Object> metadata, String newStage) {
-        String id = UUID.randomUUID().toString();
+                               AuthenticatedUser user, Map<String, Object> metadata, String newStage, UUID requestId) {
+        String id = (requestId == null ? UUID.randomUUID() : requestId).toString();
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("id", id)
                 .addValue("userId", user.userId())

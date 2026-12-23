@@ -15,7 +15,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { postWorkflowAction } from '@/lib/pwa/workflow-client';
+import { OUTBOX_SYNCED_EVENT } from '@/lib/pwa/outbox';
+import { useWorkflowAction } from '@/lib/pwa/workflow-client';
 
 type TabId = 'overview' | 'cargo' | 'documents' | 'customs' | 'timeline' | 'consignee';
 
@@ -100,6 +101,7 @@ const statusVariant = (s: string) => {
 };
 
 export default function ImportOperationsCenter() {
+  const postWorkflowAction = useWorkflowAction();
   const router = useRouter();
   const params = useParams();
   const isMobile = useMediaQuery('(max-width: 767px)');
@@ -120,6 +122,11 @@ export default function ImportOperationsCenter() {
   }, [params.id]);
 
   useEffect(() => { fetchShipment(); }, [fetchShipment]);
+  useEffect(() => {
+    const onSynced = () => { void fetchShipment(); };
+    window.addEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+  }, [fetchShipment]);
 
   const handleAction = async (action: string) => {
     if (!params.id || actionLoading) return;

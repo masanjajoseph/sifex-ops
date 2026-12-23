@@ -16,7 +16,8 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { postWorkflowAction } from '@/lib/pwa/workflow-client';
+import { OUTBOX_SYNCED_EVENT } from '@/lib/pwa/outbox';
+import { useWorkflowAction } from '@/lib/pwa/workflow-client';
 
 interface DashboardStats {
   awaitingStorage: number;
@@ -38,6 +39,7 @@ const statusVariant = (s: string) => {
 };
 
 export default function WarehousePage() {
+  const postWorkflowAction = useWorkflowAction();
   const router = useRouter();
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [shipments, setShipments] = useState<any[]>([]);
@@ -82,6 +84,11 @@ export default function WarehousePage() {
   }, []);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => {
+    const onSynced = () => { void fetchData(); };
+    window.addEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+  }, [fetchData]);
 
   // Keep counters fresh when returning to the tab.
   useEffect(() => {

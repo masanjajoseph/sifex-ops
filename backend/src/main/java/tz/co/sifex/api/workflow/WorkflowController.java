@@ -7,6 +7,7 @@ import tz.co.sifex.api.security.AuthenticatedUser;
 import tz.co.sifex.api.system.ApiResponse;
 
 import java.util.Map;
+import java.util.UUID;
 import java.util.NoSuchElementException;
 
 @RestController
@@ -39,12 +40,15 @@ public class WorkflowController {
         };
         if (!visible) return ResponseEntity.status(403).body(Map.of("error", "Forbidden"));
         try {
+            UUID requestId = body.get("requestId") == null ? null : UUID.fromString(body.get("requestId").toString());
             if ("GET_ACTIONS".equals(action)) {
+                var prior = workflowService.receipt(requestId, entityType, entityId, asString(body.get("pendingAction")), user);
+                if (prior.isPresent()) return ResponseEntity.ok(ApiResponse.ok(prior.get()));
                 return ResponseEntity.ok(ApiResponse.ok(workflowService.getActions(entityType, entityId, user)));
             }
             @SuppressWarnings("unchecked")
             Map<String, Object> metadata = body.get("metadata") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
-            return ResponseEntity.ok(ApiResponse.ok(workflowService.execute(entityType, entityId, action, user, metadata)));
+            return ResponseEntity.ok(ApiResponse.ok(workflowService.execute(entityType, entityId, action, user, metadata, requestId)));
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(404).body(Map.of("success", false, "error", e.getMessage()));
         } catch (SecurityException e) {

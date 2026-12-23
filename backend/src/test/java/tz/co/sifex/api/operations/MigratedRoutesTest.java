@@ -99,6 +99,25 @@ values(?,?,?,'PARTIAL_PAID',100,30,70,'TZS',now())
     }
 
     @Test
+    void lostResponseDoesNotRepeatTransition() {
+        fixture(() -> {
+            UUID task = UUID.randomUUID(), key = UUID.randomUUID();
+            db.update("insert into delivery_tasks(id,task_number,house_awb_id,created_by_id,status,updated_at) values(?,?,?,?,'STARTED',now())",
+                    task,task.toString(),house,driver);
+            var service = new tz.co.sifex.api.workflow.WorkflowService(store.db);
+            var actor = new AuthenticatedUser(driver.toString(),"test@example.test",List.of(),List.of("delivery.update"),null,null,null);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                var result = service.execute("DeliveryTask", task.toString(), "ARRIVE_AT_DESTINATION", actor, Map.of(), key);
+                assertEquals("ARRIVED",result.get("newStatus"));
+                assertEquals(key.toString(),result.get("auditLogId"));
+                assertEquals(attempt == 1,Boolean.TRUE.equals(result.get("replayed")));
+            }
+            assertThrows(IllegalArgumentException.class, () -> service.execute("DeliveryTask", task.toString(), "START_DELIVERY", actor, Map.of(), key));
+            assertEquals(1,db.queryForObject("select count(*) from audit_logs where entity_id=?",Integer.class,task));
+        });
+    }
+
+    @Test
     void onlyAssignedPartiesSeeTheirOwnPinInSequence() {
         fixture(
                 () -> {
