@@ -116,6 +116,16 @@ values(?,?,?,'PARTIAL_PAID',100,30,70,'TZS',now())
                             house,
                             rider,
                             driver);
+                    var workflow=new tz.co.sifex.api.workflow.WorkflowService(store.db);
+                    var manager=new AuthenticatedUser(driver.toString(),"test@example.test",List.of("ADMIN"),List.of(),null,null,null);
+                    var auth=new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(manager,null,List.of());
+                    var tasks=new tz.co.sifex.api.delivery.DeliveryTaskController(store.db,workflow);
+                    for (String status:List.of("DELIVERED","COMPLETED")){
+                        assertEquals(403,tasks.patch(task.toString(),Map.of("status",status),auth).getStatusCode().value());
+                    }
+                    assertThrows(SecurityException.class,()->workflow.execute("DeliveryTask",task.toString(),"CONFIRM_DELIVERY",manager,Map.of()));
+                    assertThrows(SecurityException.class,()->workflow.execute("BillingRecord",house.toString(),"RECEIVE_PAYMENT",manager,Map.of()));
+                    assertEquals("ARRIVED",db.queryForObject("select status from delivery_tasks where id=?",String.class,task));
                     var service = new Handoff(store, null);
                     var issue = new Handoff.Request(house, "issue", null, null);
                     assertEquals(
@@ -189,8 +199,16 @@ values(?,?,?,'PARTIAL_PAID',100,30,70,'TZS',now())
                                     "select id from documents where entity_id=?",
                                     UUID.class,
                                     house);
-                    docs.update(
-                            user, Map.of("action", "sign", "documentId", id, "signature", "test"));
+                    var signer=new AuthenticatedUser(driver.toString(),"test@example.test",List.of(),List.of("documents.update"),null,null,null);
+                    var sign=Map.<String,Object>of("action","sign","documentId",id,"signature","forged","pin","0123");
+                    assertEquals(403,assertThrows(org.springframework.web.server.ResponseStatusException.class,()->docs.update(user,sign)).getStatusCode().value());
+                    assertEquals(400,((ResponseEntity<?>)docs.update(signer,Map.of("action","sign","documentId",id,"signature","forged"))).getStatusCode().value());
+                    assertEquals(403,((ResponseEntity<?>)docs.update(signer,sign)).getStatusCode().value());
+                    db.update("update users set status='ACTIVE',signature_pin=?,signature_image='stored' where id=?",new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4).encode("0123"),driver);
+                    db.update("insert into staff_mfa(user_id,encrypted_secret) values(?,'test')",driver);
+                    docs.update(signer,sign);
+                    assertEquals("stored",db.queryForObject("select signature from documents where id=?",String.class,id));
+                    assertEquals(driver,db.queryForObject("select signed_by_id from documents where id=?",UUID.class,id));
                     docs.update(
                             user,
                             Map.of(

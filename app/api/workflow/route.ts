@@ -9,6 +9,19 @@ import { springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
 
+// Payment and HAWB handoff must go through the dedicated confirmation endpoints.
+function permittedQuickActions<T extends { action: string }>(
+  actions: T[],
+  available: { action: string }[]
+) {
+  const allowed = new Set(available.map((item) => item.action));
+  return actions.filter(
+    ({ action }) =>
+      !["RECEIVE_PAYMENT", "CONFIRM_DELIVERY", "COMPLETE_DELIVERY"].includes(action) ||
+      allowed.has(action)
+  );
+}
+
 export const POST = withErrorHandler(async (req: NextRequest) => {
   const session = await auth();
   if (!session?.user) return apiError(new Error("Unauthorized"), 401);
@@ -17,7 +30,9 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   const { entityType, entityId, action, metadata, locationId } = body;
 
   if (!entityType || !entityId || !action) {
-    return apiError(new AppError("entityType, entityId, and action are required", 400, "VALIDATION_ERROR"));
+    return apiError(
+      new AppError("entityType, entityId, and action are required", 400, "VALIDATION_ERROR")
+    );
   }
 
   const actor = {
@@ -58,11 +73,16 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
       userId: session.user.id!,
     };
     const actions = getAvailableActions(actionContext);
-    return apiSuccess({ status: currentStatus, actions });
+    return apiSuccess({
+      status: currentStatus,
+      actions: permittedQuickActions(actions, state.data.data.actions),
+    });
   }
 
   if (!module) {
-    return apiError(new AppError(`Unknown module for status ${currentStatus}`, 400, "UNKNOWN_MODULE"));
+    return apiError(
+      new AppError(`Unknown module for status ${currentStatus}`, 400, "UNKNOWN_MODULE")
+    );
   }
 
   const transition = findTransition(currentStatus, action);
@@ -71,8 +91,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
       new AppError(
         `No valid transition found for status ${currentStatus} and action ${action}`,
         400,
-        "INVALID_TRANSITION",
-      ),
+        "INVALID_TRANSITION"
+      )
     );
   }
 
@@ -115,9 +135,13 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
 
   const actions = actionModule
     ? (WORKFLOW_DEFINITIONS[actionModule].quickActions[currentStatus] || []).filter(
-        (a) => !a.requiresPermission || permissions.includes(a.requiresPermission),
+        (a) => !a.requiresPermission || permissions.includes(a.requiresPermission)
       )
     : getQuickActionsForStatus(currentStatus, permissions);
 
-  return apiSuccess({ status: currentStatus, module: actionModule, actions });
+  return apiSuccess({
+    status: currentStatus,
+    module: actionModule,
+    actions: permittedQuickActions(actions, state.data.data.actions),
+  });
 });

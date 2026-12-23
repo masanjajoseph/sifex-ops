@@ -147,6 +147,7 @@ public class UserAdminController {
             return ResponseEntity.badRequest().body(Map.of("error", "Email, firstName, lastName, and roleIds are required"));
         }
 
+        if (!new RolePolicy(jdbc, actor).roles(roleIds)) return forbidden();
         Integer existing = jdbc.queryForObject("select count(*) from users where email = :email",
                 new MapSqlParameterSource("email", email), Integer.class);
         if (existing != null && existing > 0) {
@@ -207,11 +208,17 @@ public class UserAdminController {
         AuthenticatedUser actor = principal(authentication);
         if (actor == null) return unauthorized();
 
-        boolean own = actor.userId().equals(id);
+        id = UUID.fromString(id).toString();
+        boolean own = actor.userId().equalsIgnoreCase(id);
         if (!own && !actor.hasPermission("users.update")) return forbidden();
 
+        jdbc.queryForList("select id from users where id=:id::uuid for update", new MapSqlParameterSource("id", id));
         Map<String, Object> existing = loadRow(id);
         if (existing == null) return notFound("User not found");
+
+        RolePolicy policy = new RolePolicy(jdbc, actor);
+        if (!own && !policy.target(id)) return forbidden();
+        if (body.containsKey("roleIds") && (own || !policy.roles(stringList(body.get("roleIds"))))) return forbidden();
 
         List<String> sets = new ArrayList<>();
         MapSqlParameterSource params = new MapSqlParameterSource("id", id);
@@ -220,7 +227,13 @@ public class UserAdminController {
         if (body.containsKey("lastName")) { sets.add("last_name = :lastName"); params.addValue("lastName", str(body.get("lastName"))); }
         if (body.containsKey("email")) {
             String newEmail = str(body.get("email"));
-            if (!own || !Objects.equals(newEmail, text(existing.get("email")))) {
+            if (!Objects.equals(newEmail, text(existing.get("email")))) {
+                if (newEmail == null || !newEmail.contains("@")) return ResponseEntity.badRequest().body(Map.of("error", "Invalid email"));
+                if (own) {
+                    String hash = jdbc.queryForObject("select password from users where id=:id::uuid", params, String.class);
+                    if (!(body.get("currentPassword") instanceof String current) || !passwordEncoder.matches(current, hash))
+                        return ResponseEntity.status(403).body(Map.of("error", "Confirm your current password to change email"));
+                } else if (!actor.hasPermission("users.reset_password")) return forbidden();
                 sets.add("email = :email");
                 params.addValue("email", newEmail);
             }
@@ -234,6 +247,8 @@ public class UserAdminController {
         }
         String password = str(body.get("password"));
         if (password != null && !password.isBlank()) {
+            if (own || !actor.hasPermission("users.reset_password")) return forbidden();
+            if (password.length() < 8) return ResponseEntity.badRequest().body(Map.of("error", "Password must be at least 8 characters"));
             sets.add("password = :password");
             params.addValue("password", passwordEncoder.encode(password));
         }
@@ -275,9 +290,11 @@ public class UserAdminController {
         if (actor == null) return unauthorized();
         if (!actor.hasPermission("users.delete")) return forbidden();
 
+        jdbc.queryForList("select id from users where id=:id::uuid for update", new MapSqlParameterSource("id", id));
         Map<String, Object> existing = loadRow(id);
         if (existing == null) return notFound("User not found");
 
+        if (UUID.fromString(actor.userId()).equals(UUID.fromString(id)) || !new RolePolicy(jdbc, actor).target(id)) return forbidden();
         jdbc.update("update users set deleted_at = now(), status = cast('DISABLED' as \"UserStatus\"), updated_at = now() where id = :id::uuid",
                 new MapSqlParameterSource("id", id));
         audit.record(actor.userId(), "USER_DELETED", "User", id, actor.departmentId(), null);

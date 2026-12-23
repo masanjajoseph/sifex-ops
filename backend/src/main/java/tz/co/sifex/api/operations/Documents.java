@@ -1,5 +1,6 @@
 package tz.co.sifex.api.operations;
 
+import tz.co.sifex.api.security.SigningPin;
 import static tz.co.sifex.api.operations.Records.*;
 
 import org.springframework.http.*;
@@ -172,14 +173,16 @@ left join document_templates t on t.id=d.template_id where d.deleted_at is null
                                 true);
             }
             case "sign" -> {
-                require(body.get("signature") instanceof String s && !s.isBlank());
+                grant(user,"documents.update");
+                var signature = SigningPin.verify(store.db, UUID.fromString(user.userId()), body.get("pin"));
+                if (signature.denial()!=null) return signature.denial();
                 doc =
                         store.one(
                                 """
 update documents set signature=:signature,signed_by_id=:actor::uuid,signed_at=now(),status='SIGNED',updated_at=now()
 where id=:id::uuid and deleted_at is null and status='GENERATED' returning *
 """,
-                                p.addValue("signature", body.get("signature")));
+                                p.addValue("signature", signature.image()));
             }
             case "newVersion" -> {
                 doc =

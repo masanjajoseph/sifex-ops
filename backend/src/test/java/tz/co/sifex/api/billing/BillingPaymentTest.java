@@ -78,11 +78,23 @@ class BillingPaymentTest {
 
             var user = new AuthenticatedUser(userId.toString(), "test@example.test", List.of(), List.of("billing.payment"), null, null, null);
             var auth = new UsernamePasswordAuthenticationToken(user, null, List.of());
+            jdbc.update("update users set status='ACTIVE' where id=?",userId);
+            jdbc.update("insert into staff_mfa(user_id,encrypted_secret) values(?,'test')",userId);
             var id = invoice.toString();
+            var reader = new AuthenticatedUser(userId.toString(), "test@example.test", List.of(), List.of("billing.view"), null, null, null);
+            var readAuth = new UsernamePasswordAuthenticationToken(reader,null,List.of());
+            assertEquals(403,controller.sign(id,Map.of("pin","0123"),readAuth).getStatusCode().value());
+            assertEquals(403,controller.pay(id,Map.of("pin","0123","paymentMethod","BANK"),readAuth).getStatusCode().value());
+            assertEquals(400,controller.sign(id,Map.of("pin","012345"),auth).getStatusCode().value());
+            for(int i=0;i<4;i++)assertEquals(403,controller.sign(id,Map.of("pin","5555"),auth).getStatusCode().value());
             assertEquals(403, controller.pay(id, Map.of("pin", "1234", "paymentMethod", "BANK"), auth).getStatusCode().value());
             assertNull(jdbc.queryForObject("select signed_by_id from billing_records where id=?", UUID.class, invoice));
 
             Map<String, Object> payment = Map.of("pin", "0123", "paymentMethod", "BANK");
+            assertEquals(429,controller.pay(id,payment,auth).getStatusCode().value());
+            assertEquals(429,controller.sign(id,payment,auth).getStatusCode().value());
+            assertEquals(0,jdbc.queryForObject("select count(*) from payments where billing_record_id=?",Integer.class,invoice));
+            jdbc.update("update staff_mfa set pin_blocked_until=now()-interval '1 second' where user_id=?",userId);
             var result = controller.pay(id, payment, auth);
             assertEquals(200, result.getStatusCode().value());
             var detail = (Map<?, ?>) ((Map<?, ?>) result.getBody()).get("data");
@@ -92,6 +104,9 @@ class BillingPaymentTest {
             var row = (Map<?, ?>) ((List<?>) list.get("data")).getFirst();
             assertEquals(userId.toString(), row.get("signedById"));
             assertEquals(List.of(Map.of("paymentMethod", "BANK")), row.get("payments"));
+            var editor=new AuthenticatedUser(userId.toString(),"test@example.test",List.of(),List.of("billing.update"),null,null,null);
+            assertEquals(409,controller.patch(id,Map.of("status","DRAFT"),new UsernamePasswordAuthenticationToken(editor,null,List.of())).getStatusCode().value());
+            assertEquals(409,controller.sign(id,payment,auth).getStatusCode().value());
             assertEquals(409, controller.pay(id, payment, auth).getStatusCode().value());
             assertEquals(70.0, jdbc.queryForObject("select amount from payments where billing_record_id=?", Double.class, invoice));
             assertEquals(1, jdbc.queryForObject("select count(*) from delivery_tasks where house_awb_id=?", Integer.class, house));
