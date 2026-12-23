@@ -8,6 +8,8 @@ import java.util.Arrays;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.HexFormat;
+import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
@@ -49,7 +51,7 @@ public class StaffMfa {
     }
 
     @Transactional
-    public String prepare(String id, boolean replacement) throws GeneralSecurityException {
+    public String prepare(String id, UUID session) throws GeneralSecurityException {
         byte[] secret = new byte[20], iv = new byte[12];
         random.nextBytes(secret);
         random.nextBytes(iv);
@@ -59,9 +61,9 @@ public class StaffMfa {
         cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
         cipher.updateAAD(id.getBytes(StandardCharsets.UTF_8));
         byte[] encoded = ByteBuffer.allocate(48).put(iv).put(cipher.doFinal(secret)).array();
-        var params = new MapSqlParameterSource("id", id).addValue("secret", Base64.getEncoder().encodeToString(encoded));
-        int count = jdbc.update(replacement ? """
-                update staff_mfa set replacement=:secret, replace_until=now()+interval '10 minutes'
+        var params = new MapSqlParameterSource("id", id).addValue("session",session).addValue("secret", Base64.getEncoder().encodeToString(encoded));
+        int count = jdbc.update(session!=null ? """
+                update staff_mfa set replacement=:secret,replacement_session=:session, replace_until=now()+interval '10 minutes'
                 where user_id=:id::uuid and pending_until is null
                 """ : """
                 insert into staff_mfa(user_id,encrypted_secret,pending_until)
@@ -74,9 +76,60 @@ public class StaffMfa {
         return count == 1 ? base32(secret) : null;
     }
 
+    public static boolean isRecovery(String code) {
+        return code != null && code.matches("[a-fA-F0-9]{24}");
+    }
+
+    private String digest(String code) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(code.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @Transactional
-    public boolean confirmReplacement(String id, String code) {
-        return verifyCode(id, code, true);
+    public java.util.List<String> generate(String id) {
+        var params = new MapSqlParameterSource("id",id);
+        jdbc.queryForList("select user_id from staff_mfa where user_id=:id::uuid for update",params);
+        jdbc.update("delete from staff_recovery_codes where user_id=:id::uuid",params);
+        var codes = new java.util.ArrayList<String>();
+        var random = new SecureRandom();
+        for (int i=0; i<8; i++) {
+            byte[] bytes = new byte[12];
+            random.nextBytes(bytes);
+            String code = HexFormat.of().formatHex(bytes);
+            jdbc.update("insert into staff_recovery_codes(user_id,digest) values (:id::uuid,:digest)",params.addValue("digest",digest(code)));
+            codes.add(code);
+        }
+        jdbc.update("insert into audit_logs(user_id,action,entity,entity_id) values (:id::uuid,'UPDATE','StaffRecoveryCodes',:id::uuid)",params);
+        return codes;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean consume(String id,String code) {
+        if (!isRecovery(code)) return false;
+        var params = new MapSqlParameterSource("id",id).addValue("digest",digest(code));
+        if (jdbc.queryForList("select user_id from staff_mfa where user_id=:id::uuid and pending_until is null and (blocked_until is null or blocked_until<=now()) for update",params).isEmpty()) return false;
+        if (jdbc.update("delete from staff_recovery_codes where user_id=:id::uuid and digest=:digest",params)!=1) {
+            failed(params);
+            return false;
+        }
+        jdbc.update("update staff_mfa set failures=0,blocked_until=null,replacement=null,replace_until=null,replacement_session=null where user_id=:id::uuid",params);
+        jdbc.update("insert into audit_logs(user_id,action,entity,entity_id) values (:id::uuid,'UPDATE','StaffRecoveryLogin',:id::uuid)",params);
+        return true;
+    }
+
+    @Transactional
+    public boolean confirmReplacement(String id, String code, UUID sid) {
+        var params=new MapSqlParameterSource("id",id).addValue("sid",sid);
+        if (jdbc.queryForList("select user_id from staff_mfa where user_id=:id::uuid and replacement_session=:sid for update",params).isEmpty()
+                || !verifyCode(id,code,true)) return false;
+        jdbc.update("delete from staff_sessions where user_id=:id::uuid and id<>:sid",params);
+        jdbc.update("update staff_sessions set recovered=false where id=:sid and user_id=:id::uuid",params);
+        jdbc.update("delete from staff_recovery_codes where user_id=:id::uuid",params);
+        return true;
     }
 
     // Commit failed-attempt counters even when the surrounding login is rejected.
@@ -120,12 +173,16 @@ public class StaffMfa {
         } catch (GeneralSecurityException ex) {
             throw new IllegalStateException("Unable to validate authenticator", ex);
         }
+        failed(params);
+        return false;
+    }
+
+    private void failed(MapSqlParameterSource params) {
         jdbc.update("""
             update staff_mfa set failures=mod(failures+1,5),
               blocked_until=case when failures>=4 then now()+interval '5 minutes' end
             where user_id=:id::uuid
             """, params);
-        return false;
     }
 
     // RFC 6238 defaults used by OTPAuth on the web.

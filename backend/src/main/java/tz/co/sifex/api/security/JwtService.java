@@ -32,12 +32,13 @@ public class JwtService {
         this.expirySeconds = expirySeconds;
     }
 
-    public String issueToken(String userId, String email, List<String> roles, List<String> permissions, String departmentId, String branchId, String stationId) {
+    public String issueToken(String userId, String email, List<String> roles, List<String> permissions, String departmentId, String branchId, String stationId, String sessionId) {
         Instant now = Instant.now();
         return Jwts.builder()
                 .issuer(issuer)
                 .subject(userId)
                 .claim("mfa", true)
+                .claim("sid", sessionId)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(expirySeconds)))
                 .claims(Map.of(

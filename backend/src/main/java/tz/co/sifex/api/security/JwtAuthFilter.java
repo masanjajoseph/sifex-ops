@@ -92,20 +92,27 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             try {
                 Claims claims = jwtService.parse(token);
                 String userId = claims.getSubject();
-                String email = claims.get("email", String.class);
+                String sid = claims.get("sid", String.class);
+                if (sid == null || !Boolean.TRUE.equals(claims.get("mfa",Boolean.class))) {
+                    response.sendError(401);
+                    return;
+                }
                 var access = jdbc.queryForList("""
-                    select r.code as role, p.code as permission
+                    select u.email, r.code as role, p.code as permission
                     from users u join staff_mfa f on f.user_id=u.id and f.pending_until is null
+                    join staff_sessions s on s.user_id=u.id and s.id=:sid::uuid and s.expires_at>now()
                     left join user_roles ur on ur.user_id=u.id
                     left join roles r on r.id=ur.role_id
                     left join role_permissions rp on rp.role_id=r.id
                     left join permissions p on p.id=rp.permission_id
                     where u.id=:id::uuid and u.deleted_at is null and u.status::text='ACTIVE'
-                    """, Map.of("id", userId));
+                    """, Map.of("id", userId,"sid",sid));
                 if (access.isEmpty()) {
                     response.sendError(401);
                     return;
                 }
+                request.setAttribute("staffSession", java.util.UUID.fromString(sid));
+                String email=(String)access.getFirst().get("email");
                 List<String> roles = access.stream().map(row -> (String) row.get("role")).filter(Objects::nonNull).distinct().toList();
                 List<String> permissions = access.stream().map(row -> (String) row.get("permission")).filter(Objects::nonNull).distinct().toList();
                 String departmentId = emptyToNull(claims.get("departmentId", String.class));

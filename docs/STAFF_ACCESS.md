@@ -1,12 +1,18 @@
 # Staff access
 
-Deploy the Prisma migration `202612180001_staff_mfa` before updating both services. Run `npx prisma generate` during the Next.js build. Use the same PostgreSQL database and SIFEX_JWT_SECRET in both services. Set a separate stable SIFEX_MFA_SECRET in both secret stores before enrolling staff. Generate at least 32 random bytes and encode them as hex. Never expose this key to the browser. Without it the encryption key depends on the JWT secret, so JWT rotation would invalidate existing factors.
+Apply migrations through `202612230001_staff_sessions` before deploying Spring and Next.js together. Previous staff cookies and API tokens lack a registered session and require a new login. Run `npx prisma generate` during the Next.js build. Use the same PostgreSQL database and SIFEX_JWT_SECRET in both services. Set a separate stable SIFEX_MFA_SECRET in both secret stores before enrolling staff. Generate at least 32 random bytes and encode them as hex. Never expose this key to the browser. Without it the encryption key depends on the JWT secret, so JWT rotation would invalidate existing factors.
 
 Use HTTPS and synchronize both server clocks. Rate-limit password attempts at the edge for the MFA setup, credentials callback and Spring login endpoints. Existing staff sessions without an MFA claim must sign in again. Customer portal authentication is separate.
 
 Staff initially sign in through Next.js. After password verification, scan the QR code in an authenticator and enter a six-digit code within ten minutes. A new setup request replaces an unfinished setup. The first person with the password can enroll the device, so distribute initial credentials securely. An enrolled account only receives a code prompt. Direct Spring login requires email, password and code after enrollment. Both services share replay protection and block verification for five minutes after five failed codes.
 
-For a lost device, disable the account and verify identity independently. Revoke existing sessions and tokens or wait for their maximum lifetime to expire before reactivating. Rotate the password and have an authorized database administrator remove only that account's staff_mfa record. Supervise re-enrollment. There is no self-service recovery code.
+Under **Profile → Active sessions**, check browser, sign-in time and expiry. Sign out one other session or all others. Spring validates the session on every authenticated request. The absolute limit is eight hours. A password change or account status change ends all sessions. Device names are descriptive browser hints only.
+
+Under **Profile → Recovery codes**, enter your password and a fresh authenticator code. Save the eight single-use codes away from the phone. They are shown once. Replacing the set invalidates every previous code.
+
+If the phone is lost, enter your password and choose **Use a recovery code**. This ends other sessions. Within ten minutes of sign-in, open **Profile → Authenticator app**, confirm your password, scan the new QR and confirm with the new app. The old authenticator remains active until confirmation. Confirmation invalidates remaining codes and other sessions. Generate a fresh set. If the recovery window expires, sign in with another unused code.
+
+Without an authenticator or recovery codes, disable the account and verify identity independently. Rotate the password and have an authorized database administrator remove only that account's staff_mfa record. The associated sessions and recovery codes are deleted automatically. Supervise re-enrollment.
 
 Role changes take effect on the next online request. Offline snapshots cannot receive revocations until the device reconnects. Sign out before handing a device to another person. Recheck account and role changes on shared devices before enabling offline use.
 

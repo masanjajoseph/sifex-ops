@@ -2292,7 +2292,30 @@ model TcraSnapshotLog {
   @@map("tcra_snapshot_logs")
 }
 
+model StaffSession {
+  id String @id @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  factor StaffMfa @relation(fields:[userId],references:[userId],onDelete:Cascade)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  recovered Boolean @default(false)
+  device String @db.VarChar(100)
+  @@index([userId,expiresAt], map:"staff_sessions_user_expiry")
+  @@map("staff_sessions")
+}
+
+model StaffRecoveryCode {
+  userId String @map("user_id") @db.Uuid
+  factor StaffMfa @relation(fields:[userId],references:[userId],onDelete:Cascade)
+  digest String
+  @@id([userId,digest])
+  @@map("staff_recovery_codes")
+}
+
 model StaffMfa {
+  sessions StaffSession[]
+  recoveryCodes StaffRecoveryCode[]
+  replacementSession String? @map("replacement_session") @db.Uuid
   userId          String    @id @map("user_id") @db.Uuid
   user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   encryptedSecret String    @map("encrypted_secret")

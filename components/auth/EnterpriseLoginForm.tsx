@@ -27,6 +27,7 @@ export function EnterpriseLoginForm() {
   const [capsLock, setCapsLock] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [factor, setFactor] = useState<{ qr?: string; key?: string } | null>(null);
+  const [recovery, setRecovery] = useState(false);
   const [code, setCode] = useState('');
 
   const {
@@ -72,6 +73,7 @@ export function EnterpriseLoginForm() {
       } catch {
         await clearOfflineData();
       }
+      if (recovery) { router.replace("/workspace/profile#account-security"); return; }
       const callback = new URLSearchParams(location.search).get("callbackUrl");
       if (callback && /^\/workspace\/(staff|hr|finance)\?request=[a-f0-9-]{36}$/i.test(callback)) {
         router.replace(callback);
@@ -84,7 +86,7 @@ export function EnterpriseLoginForm() {
       console.error("[login] signIn failed", err);
       setServerError("Authentication failed. Please try again.");
     }
-  }, [factor, code, router]);
+  }, [factor, code, recovery, router]);
 
   const checkCapsLock = useCallback((e: React.KeyboardEvent) => {
     setCapsLock(e.getModifierState("CapsLock"));
@@ -95,7 +97,7 @@ export function EnterpriseLoginForm() {
       <div className="space-y-1">
         <h2 className="text-2xl font-bold text-foreground tracking-tight">{factor ? 'Two-step verification' : 'Welcome back'}</h2>
         <p className="text-sm text-muted-foreground">
-          {factor ? 'Enter the six-digit code from your authenticator app.' : 'Sign in to your Sifex account'}
+          {recovery ? 'Enter one unused recovery code. Other sessions will be signed out.' : factor ? 'Enter the six-digit code from your authenticator app.' : 'Sign in to your Sifex account'}
         </p>
       </div>
 
@@ -186,18 +188,22 @@ export function EnterpriseLoginForm() {
                 <code className="break-all">{factor.key}</code>
               </details>
             </>}
-            <Label htmlFor="code">Authenticator code</Label>
-            <Input id="code" autoFocus autoComplete="one-time-code" inputMode="numeric" required
-              className="text-center text-lg tracking-[0.35em]" maxLength={6} value={code}
-              onChange={event => setCode(event.target.value.replace(/\D/g, ''))} />
+            <Label htmlFor="code">{recovery ? 'Recovery code' : 'Authenticator code'}</Label>
+            <Input id="code" autoFocus autoComplete="one-time-code" inputMode={recovery ? "text" : "numeric"} required
+              className={recovery ? 'font-mono' : 'text-center text-lg tracking-[0.35em]'} maxLength={recovery ? 32 : 6} value={code}
+              onChange={event => setCode(recovery ? event.target.value.replace(/[\s-]/g, '').slice(0,24) : event.target.value.replace(/\D/g, ''))} />
+            {!factor.qr && <button type="button" className="block text-sm font-medium underline" disabled={isSubmitting}
+              onClick={() => { setRecovery(!recovery); setCode(''); setServerError(null); }}>
+              {recovery ? 'Use authenticator app' : 'Use a recovery code'}
+            </button>}
             <button type="button" disabled={isSubmitting} className="text-sm underline"
-              onClick={() => { setFactor(null); setCode(''); setServerError(null); }}>Back to password</button>
+              onClick={() => { setRecovery(false); setFactor(null); setCode(''); setServerError(null); }}>Back to password</button>
           </div>
         )}
 
         <Button
           type="submit"
-          disabled={isSubmitting || (!!factor && code.length !== 6)}
+          disabled={isSubmitting || (!!factor && code.length !== (recovery ? 24 : 6))}
           className="w-full h-10"
           size="lg"
         >

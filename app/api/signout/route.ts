@@ -1,8 +1,16 @@
+import { auth } from "@/lib/auth";
+import { springApiFetch } from "@/lib/spring-api";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const user = (await auth())?.user;
+  if (user?.sessionId) {
+    await springApiFetch("/api/v2/user/security", {
+      user, method: "POST", body: JSON.stringify({ target: "current" }),
+    });
+  }
   const past = new Date(0);
   const response = NextResponse.redirect(
     new URL("/login", process.env.AUTH_URL || "http://localhost:3000")

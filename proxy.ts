@@ -27,8 +27,8 @@ export async function proxy(req: NextRequest) {
     req.headers.get("x-forwarded-proto") === "https" || req.nextUrl.protocol === "https:";
   const token = await getToken({ req, secret: process.env.AUTH_SECRET, secureCookie });
   const current =
-    token?.sub && token.mfa === true
-      ? await springApiFetch<Actor>("/api/v2/auth/profile", { user: { id: token.sub } })
+    token?.sub && token.mfa === true && typeof token.sessionId === "string"
+      ? await springApiFetch<Actor>("/api/v2/auth/profile", { user: { id: token.sub, sessionId: token.sessionId } })
       : null;
   if (current && current.status >= 500) return new Response("Service unavailable", { status: 503 });
   const actor = current?.status === 200 && current.data?.id === token?.sub ? current.data : null;
