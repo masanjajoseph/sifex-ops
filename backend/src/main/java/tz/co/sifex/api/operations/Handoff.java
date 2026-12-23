@@ -172,10 +172,14 @@ and shipment=:shipment and expires>now() and failures<5 for update
                 p);
         store.db.update(
                 """
-update house_awbs set workflow_stage='COMPLETED',workflow_status='DELIVERED',cargo_status='DELIVERED',
+update house_awbs set workflow_stage='COMPLETED',workflow_status='DELIVERED',cargo_status='DELIVERED',warehouse_status='DISPATCHED',
 delivered_at=now(),updated_at=now() where id=:shipment
 """,
                 p);
+        store.db.update("""
+                update warehouse_inventory set status='DISPATCHED',dispatched_at=coalesce(dispatched_at,now()),updated_at=now()
+                where house_awb_id=:shipment and deleted_at is null and status in ('RACKED','PICKED','READY_FOR_DISPATCH')
+                """,p);
         store.db.update(
                 """
 insert into shipment_timeline(aggregate_id,aggregate_type,title,event_type,new_status,visibility,user_id,metadata)

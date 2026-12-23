@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useSession } from 'next-auth/react';
+import { allowed } from '@/lib/access';
 import { useRouter } from 'next/navigation';
 import {
   Warehouse, Search, RefreshCw, Package, Truck, CheckCircle,
@@ -41,6 +43,13 @@ const statusVariant = (s: string) => {
 export default function WarehousePage() {
   const postWorkflowAction = useWorkflowAction();
   const router = useRouter();
+  const { data: session } = useSession();
+  const canManage = session?.user && allowed(session.user, 'warehouse.create');
+  const canAssign = session?.user && allowed(session.user, 'warehouse.update');
+  const [stations, setStations] = useState<{id:string; code:string; name:string}[]>([]);
+  const [station, setStation] = useState('');
+  const [assignmentError, setAssignmentError] = useState('');
+  const [notice, setNotice] = useState('');
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [shipments, setShipments] = useState<any[]>([]);
   const [hawbs, setHawbs] = useState<any[]>([]);
@@ -53,11 +62,14 @@ export default function WarehousePage() {
   const [tab, setTab] = useState<'cargo' | 'awaiting' | 'stored' | 'billing'>('cargo');
   const [assignEntity, setAssignEntity] = useState<string | null>(null);
   const [zones, setZones] = useState<any[]>([]);
-  const [locations, setLocations] = useState<any[]>([]);
+
   const [selectedZone, setSelectedZone] = useState('');
   const [selectedLocation, setSelectedLocation] = useState('');
   const [assignSaving, setAssignSaving] = useState(false);
-  const [loadingLocations, setLoadingLocations] = useState(false);
+  const [loadingZones, setLoadingZones] = useState(false);
+  const shipment = shipments.find(s => s.id === assignEntity);
+  const locations = (zones.find(z => z.id === selectedZone)?.locations ?? []).filter((l:any) => l.isActive);
+  const selectedShelf = locations.find((l:any) => l.id === selectedLocation);
 
   const [manageOpen, setManageOpen] = useState(false);
   const [manageZones, setManageZones] = useState<any[]>([]);
@@ -112,33 +124,29 @@ export default function WarehousePage() {
     String(h.trackingNumber || '').toLowerCase().includes(search.toLowerCase())
   ), [hawbs, search]);
 
-  const handleAction = async (action: string, entityId: string) => {
-    try {
-      const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId, action });
-      if (result.ok && !result.queued) fetchData();
-    } catch {}
-  };
-
-  const openAssignShelf = async (entityId: string) => {
+  const openAssignShelf = (entityId: string) => {
     setAssignEntity(entityId);
+    setZones([]);
     setSelectedZone('');
     setSelectedLocation('');
-    try {
-      const res = await fetch('/api/warehouse/zones');
-      if (res.ok) { const j = await res.json(); setZones(j.data || []); }
-    } catch {}
+    setAssignmentError('');
+    setNotice('');
   };
 
-  const onZoneChange = async (zoneId: string) => {
-    setSelectedZone(zoneId);
-    setSelectedLocation('');
-    if (!zoneId) { setLocations([]); return; }
-    setLoadingLocations(true);
-    try {
-      const res = await fetch(`/api/warehouse/locations?zoneId=${zoneId}`);
-      if (res.ok) { const j = await res.json(); setLocations(j.data || []); }
-    } catch {} finally { setLoadingLocations(false); }
-  };
+  useEffect(() => {
+    if (!shipment?.destinationStationId) return;
+    const controller = new AbortController();
+    setLoadingZones(true);
+    fetch('/api/warehouse/zones?stationId=' + shipment.destinationStationId, {signal: controller.signal, cache:'no-store'})
+      .then(async res => {
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        if (!controller.signal.aborted) setZones(data.data.filter((z:any) => z.isActive));
+      })
+      .catch(() => { if (!controller.signal.aborted) setAssignmentError('Unable to load storage zones. Check your connection.'); })
+      .finally(() => { if (!controller.signal.aborted) setLoadingZones(false); });
+    return () => controller.abort();
+  }, [shipment?.destinationStationId, assignEntity]);
 
   const handleAssignShelf = async () => {
     if (!assignEntity || !selectedLocation || assignSaving) return;
@@ -151,17 +159,19 @@ export default function WarehousePage() {
         locationId: selectedLocation,
       });
       if (result.ok) {
+        setNotice(result.queued ? 'Assignment saved on this device. Waiting for confirmation.' : 'Shipment stored on shelf ' + selectedShelf.code + '.');
         setAssignEntity(null);
-        if (!result.queued) fetchData();
-      }
-    } catch {} finally { setAssignSaving(false); }
+        if (!result.queued) { setTab('stored'); await fetchData(); }
+      } else setAssignmentError(result.error || 'Could not store this shipment.');
+    } catch { setAssignmentError('Could not confirm shelf assignment. Please try again.'); } finally { setAssignSaving(false); }
   };
 
-  const loadManageZones = async () => {
+  const loadManageZones = async (stationId = station) => {
+    if (!stationId) return;
     setManageLoading(true);
     setManageError('');
     try {
-      const res = await fetch('/api/warehouse/zones', { cache: 'no-store' });
+      const res = await fetch('/api/warehouse/zones?stationId='+stationId, { cache: 'no-store' });
       const j = await res.json();
       if (res.ok) setManageZones(j.data || []);
       else setManageError(j.error || 'Failed to load storage zones');
@@ -169,16 +179,28 @@ export default function WarehousePage() {
     finally { setManageLoading(false); }
   };
 
-  const openManageStorage = () => {
+  const openManageStorage = async () => {
     setManageOpen(true);
     setShelfZoneId('');
     setNewShelf({ code: '', maxWeight: '' });
     setNewZone({ code: '', name: '', type: 'STORAGE', capacity: '' });
-    loadManageZones();
+    setManageZones([]);
+    setManageError('');
+    setStation('');
+    try {
+      const res = await fetch('/api/stations', {cache:'no-store'});
+      if (!res.ok) throw Error();
+      const list = (await res.json()).data;
+      setStations(list);
+      const id = list.find((st:any) => st.id === awaitingStorage[0]?.destinationStationId)?.id || list[0]?.id;
+      if (!id) throw Error();
+      setStation(id);
+      await loadManageZones(id);
+    } catch { setManageError('Could not load active stations.'); }
   };
 
   const handleCreateZone = async () => {
-    if (!newZone.code.trim() || !newZone.name.trim() || creatingZone) return;
+    if (!station || !newZone.code.trim() || !newZone.name.trim() || creatingZone) return;
     setCreatingZone(true);
     setManageError('');
     try {
@@ -186,6 +208,7 @@ export default function WarehousePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          stationId: station,
           code: newZone.code.trim().toUpperCase(),
           name: newZone.name.trim(),
           type: newZone.type,
@@ -222,21 +245,50 @@ export default function WarehousePage() {
     finally { setCreatingShelf(false); }
   };
 
+  const shelfForm = (
+    <div className="space-y-4">
+      <div className="rounded-lg bg-slate-50 p-3 text-sm dark:bg-slate-800">
+        <strong>{shipment?.awbNumber}</strong> · {shipment?.destinationStation?.code}
+        <p>{shipment?.awbPieces} pcs · {shipment?.awbWeight} kg</p>
+      </div>
+      <label className="block text-sm">Zone
+        <select className="mt-1 block h-11 w-full rounded-lg border bg-transparent px-3 dark:bg-gray-900" value={selectedZone}
+          disabled={loadingZones || assignSaving} onChange={e=>{setSelectedZone(e.target.value);setSelectedLocation('');setAssignmentError('');}}>
+          <option value="">{loadingZones ? 'Loading zones…' : zones.length ? 'Select zone' : 'No active zones at this station'}</option>
+          {zones.map(z=><option key={z.id} value={z.id}>{z.code} · {z.name}</option>)}
+        </select>
+      </label>
+      <label className="block text-sm">Shelf
+        <select className="mt-1 block h-11 w-full rounded-lg border bg-transparent px-3 dark:bg-gray-900" value={selectedLocation}
+          disabled={!selectedZone || assignSaving} onChange={e=>{setSelectedLocation(e.target.value);setAssignmentError('');}}>
+          <option value="">{selectedZone && !locations.length ? 'No active shelves in this zone' : 'Select shelf'}</option>
+          {locations.map((l:any)=><option key={l.id} value={l.id}>{l.code}{l.maxWeight>0 ? ' · max '+l.maxWeight+' kg' : ''}</option>)}
+        </select>
+      </label>
+      {assignmentError && <p role="alert" className="text-sm text-red-600">{assignmentError}</p>}
+      <Button className="h-11 w-full bg-[#d00020] text-white hover:bg-[#a90019]" onClick={handleAssignShelf} disabled={!selectedShelf || assignSaving}>
+        {assignSaving && <Loader2 className="mr-2 size-4 animate-spin" />}
+        {assignSaving ? 'Assigning…' : 'Confirm Assignment'}
+      </Button>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader title="Warehouse Operations" description="Manage warehouse inventory, storage, and dispatch"
         breadcrumbs={[{ label: 'Workspace', href: '/workspace' }, { label: 'Warehouse' }]}
         action={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={openManageStorage}>
+            {canManage && <Button variant="outline" size="sm" onClick={openManageStorage}>
               <Settings2 className="mr-1 h-4 w-4" /> Manage Storage
-            </Button>
+            </Button>}
             <Button variant="outline" size="sm" onClick={fetchData}>
               <RefreshCw className="mr-1 h-4 w-4" /> Refresh
             </Button>
           </div>
         } />
 
+      {notice && <p role="status" className="rounded-lg bg-slate-100 p-3 text-sm dark:bg-slate-800">{notice}</p>}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Awaiting Storage" value={stats.awaitingStorage} icon={<Package className="h-5 w-5" />} />
         <StatCard label="Stored" value={stats.stored} icon={<Layers className="h-5 w-5" />} />
@@ -263,6 +315,7 @@ export default function WarehousePage() {
         warehouseHawbs.length === 0 ? <EmptyState icon={<Package className="h-12 w-12" />} title="No cargo in warehouse" description="HAWBs appear here when a shipment is received into the warehouse." />
         : <div className="divide-y divide-gray-100 dark:divide-gray-800 rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
             {warehouseHawbs.map((h: any) => {
+              const storage = shipments.find(s => s.id === h.masterAWBId)?.storageLabel;
               const charged = h.billingStatus === 'PAID';
               const riderAssigned = h.workflowStatus === 'RIDER_ASSIGNED';
               return (
@@ -272,6 +325,7 @@ export default function WarehousePage() {
                     <p className="text-xs text-gray-500">
                       {h.masterAWB?.awbNumber ? `MAWB ${h.masterAWB.awbNumber}` : 'Unassigned'} · {h.pieces} pcs · {h.weight} kg
                     </p>
+                    {storage && <p className="text-xs font-medium text-emerald-700">Zone / shelf · {storage}</p>}
                     {h.description && <p className="text-xs text-gray-400">{h.description}</p>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -308,9 +362,9 @@ export default function WarehousePage() {
                     <p className="text-xs text-gray-500">{s.awbPieces} pcs · {s.awbWeight} kg</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openAssignShelf(s.id)}>
+                    {canAssign && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openAssignShelf(s.id)}>
                       <Layers className="mr-1 h-3 w-3" /> Assign Shelf
-                    </Button>
+                    </Button>}
                     <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => window.open(`/workspace/master-awb/${s.id}/label`, '_blank')}>
                       <Printer className="mr-1 h-3 w-3" /> Print Label
                     </Button>
@@ -327,6 +381,7 @@ export default function WarehousePage() {
                 <div>
                   <p className="text-sm font-medium text-gray-900 dark:text-white">{s.awbNumber}</p>
                   <p className="text-xs text-gray-500">{s.awbPieces} pcs · {s.awbWeight} kg</p>
+                  <p className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">{s.storageLabel ? 'Zone / shelf · ' + s.storageLabel : 'Location not recorded'}</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => router.push(`/workspace/master-awb/${s.id}`)}><Package className="mr-1 h-3 w-3" /> View Shipment</Button>
@@ -359,28 +414,7 @@ export default function WarehousePage() {
           title="Assign Shelf Location"
           description="Select zone and location for storage"
         >
-          <div className="space-y-4">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Zone</label>
-              <select value={selectedZone} onChange={e => onZoneChange(e.target.value)}
-                className="flex h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white">
-                <option value="">Select zone...</option>
-                {zones.map((z: any) => <option key={z.id} value={z.id}>{z.code} — {z.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Location</label>
-              <select value={selectedLocation} onChange={e => setSelectedLocation(e.target.value)} disabled={!selectedZone || loadingLocations}
-                className="flex h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white">
-                <option value="">{loadingLocations ? 'Loading...' : 'Select location...'}</option>
-                {locations.map((l: any) => <option key={l.id} value={l.id}>{l.code}</option>)}
-              </select>
-            </div>
-            <Button className="w-full bg-[#d00020] text-white hover:bg-[#d00020]/90" onClick={handleAssignShelf} disabled={!selectedLocation || assignSaving}>
-              {assignSaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-              {assignSaving ? 'Assigning...' : 'Confirm Assignment'}
-            </Button>
-          </div>
+          {shelfForm}
         </BottomSheet>
       ) : (
         <Dialog open={!!assignEntity} onOpenChange={(v) => { if (!v) { setAssignEntity(null); setSelectedZone(''); setSelectedLocation(''); } }}>
@@ -389,31 +423,7 @@ export default function WarehousePage() {
               <DialogTitle>Assign Shelf Location</DialogTitle>
               <DialogDescription>Select a zone and storage location for this shipment.</DialogDescription>
             </DialogHeader>
-            <div className="space-y-4">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Zone</label>
-                <select value={selectedZone} onChange={e => onZoneChange(e.target.value)}
-                  className="flex h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white">
-                  <option value="">Select zone...</option>
-                  {zones.map((z: any) => <option key={z.id} value={z.id}>{z.code} — {z.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Location</label>
-                <select value={selectedLocation} onChange={e => setSelectedLocation(e.target.value)} disabled={!selectedZone || loadingLocations}
-                  className="flex h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm dark:border-gray-700 dark:bg-gray-900 dark:text-white">
-                  <option value="">{loadingLocations ? 'Loading...' : 'Select location...'}</option>
-                  {locations.map((l: any) => <option key={l.id} value={l.id}>{l.code}</option>)}
-                </select>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <Button variant="outline" size="sm" onClick={() => { setAssignEntity(null); setSelectedZone(''); setSelectedLocation(''); }}>Cancel</Button>
-                <Button size="sm" className="bg-[#d00020] text-white hover:bg-[#d00020]/90" onClick={handleAssignShelf} disabled={!selectedLocation || assignSaving}>
-                  {assignSaving ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
-                  {assignSaving ? 'Assigning...' : 'Confirm Assignment'}
-                </Button>
-              </div>
-            </div>
+            {shelfForm}
           </DialogContent>
         </Dialog>
       ))}
@@ -427,6 +437,12 @@ export default function WarehousePage() {
             </DialogDescription>
           </DialogHeader>
 
+          <label className="block text-sm">Station
+            <select value={station} disabled={manageLoading || creatingShelf || creatingZone} className="mt-1 block h-10 w-full rounded-lg border bg-transparent px-3 dark:bg-gray-900"
+              onChange={e=>{setStation(e.target.value);setShelfZoneId('');setManageZones([]);void loadManageZones(e.target.value);}}>
+              {stations.map(st=><option key={st.id} value={st.id}>{st.code} · {st.name}</option>)}
+            </select>
+          </label>
           {manageError && (
             <div className="flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/20 dark:text-red-400">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {manageError}
@@ -449,7 +465,7 @@ export default function WarehousePage() {
                   </select>
                   <Input type="number" value={newZone.capacity} onChange={e => setNewZone(z => ({ ...z, capacity: e.target.value }))} placeholder="Capacity" className="h-8 w-24 text-sm" />
                 </div>
-                <Button size="sm" className="w-full" onClick={handleCreateZone} disabled={creatingZone || !newZone.code.trim() || !newZone.name.trim()}>
+                <Button size="sm" className="w-full" onClick={handleCreateZone} disabled={!station || creatingZone || !newZone.code.trim() || !newZone.name.trim()}>
                   {creatingZone ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Plus className="mr-1 h-3 w-3" />}
                   {creatingZone ? 'Creating...' : 'Create Zone'}
                 </Button>

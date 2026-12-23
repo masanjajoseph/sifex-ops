@@ -284,14 +284,13 @@ public class DashboardController {
 
         long awaitingStorage = count("""
                 select count(*) from master_awbs
-                where workflow_status in ('WAREHOUSE_RECEIVING','WAREHOUSE') and deleted_at is null
+                where workflow_stage='WAREHOUSE' and workflow_status in ('WAREHOUSE_RECEIVING','WAREHOUSE','AWAITING_STORAGE') and deleted_at is null
                 """);
-        long stored = count("select count(*) from house_awbs where workflow_status = 'STORED' and deleted_at is null");
+        long stored = count("select count(*) from master_awbs where workflow_stage='WAREHOUSE' and workflow_status = 'STORED' and deleted_at is null");
         long waitingPayment = count("select count(*) from billing_records where status::text = 'WAITING_PAYMENT' and deleted_at is null");
         long storedToday = count("""
-                select count(*) from master_awbs
-                where workflow_status in ('AWAITING_STORAGE','STORED','INVOICE_GENERATED','WAITING_PAYMENT')
-                  and updated_at >= date_trunc('day', now()) and deleted_at is null
+                select count(distinct master_awb_id) from warehouse_inventory
+                where stored_at >= date_trunc('day', now()) and deleted_at is null
                 """);
         long invoiceGenerated = count("select count(*) from master_awbs where workflow_status = 'INVOICE_GENERATED' and deleted_at is null");
         long totalInventory = count("select count(*) from house_awbs where workflow_stage::text = 'WAREHOUSE' and deleted_at is null");

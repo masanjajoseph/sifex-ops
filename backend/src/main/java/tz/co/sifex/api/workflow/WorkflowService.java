@@ -126,6 +126,9 @@ public class WorkflowService {
                 """,new MapSqlParameterSource("actor",user.userId()).addValue("id",entityId).addValue("rider",rider));
             if(changed!=1) throw new IllegalArgumentException("Check assignment and active rider.");
         }
+        if ("ASSIGN_SHELF".equals(action) || "ASSIGN_BIN".equals(action)) {
+            WarehouseStorage.assign(jdbc, entityType, entityId, asString(actionMetadata.get("locationId")));
+        }
         updateStatus(entityType, entityId, newStatus, newStage, transition.hawbToStatus(), action, state.status());
         String auditId = insertAudit(entityType, entityId, action, transition, state, user, actionMetadata, newStage, requestId);
         insertTimeline(entityType, entityId, action, transition, state, user, newStage);
@@ -566,6 +569,8 @@ public class WorkflowService {
     private String jsonb(Map<String, Object> metadata, String action, WorkflowTransitionDef transition) {
         // minimal JSON without adding a mapper dependency here
         String meta = metadata == null || metadata.isEmpty() ? "{}" : "{\"note\":\"metadata_present\"}";
+        if ("ASSIGN_SHELF".equals(action) || "ASSIGN_BIN".equals(action))
+            meta = "{\"locationId\":\"" + UUID.fromString(asString(metadata.get("locationId"))) + "\"}";
         return "{\"action\":\"" + escape(action) + "\",\"auditEvent\":\"" + escape(transition.auditEvent()) + "\",\"metadata\":" + meta + "}";
     }
 

@@ -48,6 +48,10 @@ public class WorkflowController {
             }
             @SuppressWarnings("unchecked")
             Map<String, Object> metadata = body.get("metadata") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+            if (body.get("locationId") != null) {
+                metadata = new java.util.HashMap<>(metadata);
+                metadata.put("locationId", body.get("locationId"));
+            }
             return ResponseEntity.ok(ApiResponse.ok(workflowService.execute(entityType, entityId, action, user, metadata, requestId)));
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(404).body(Map.of("success", false, "error", e.getMessage()));

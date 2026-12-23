@@ -348,7 +348,40 @@ join parcels p on p.house_awb_id=h.id where m.created_by_id=? and h.pieces=2 and
 """,
                                     Integer.class,
                                     driver));
+                    verifyWarehouseStorage();
                 });
+    }
+
+    private void verifyWarehouseStorage() {
+        UUID master = db.queryForObject("select id from master_awbs where created_by_id=?",UUID.class,driver);
+        UUID zone = UUID.randomUUID(), shelf = UUID.randomUUID(), request = UUID.randomUUID();
+        db.update("update master_awbs set workflow_status='WAREHOUSE', workflow_stage='WAREHOUSE' where id=?",master);
+        db.update("insert into warehouse_zones(id,station_id,code,name,type,updated_at) select ?,origin_station_id,?,'Test','STORAGE',now() from master_awbs where id=?",zone,zone.toString(),master);
+        db.update("insert into storage_locations(id,zone_id,code,barcode,max_weight,updated_at) values(?,?,'S1',?,0.01,now())",shelf,zone,shelf.toString());
+        var service = new tz.co.sifex.api.workflow.WorkflowService(store.db);
+        var controller = new tz.co.sifex.api.workflow.WorkflowController(service);
+        var staff = new AuthenticatedUser(driver.toString(),"staff@example.invalid",List.of(),List.of("warehouse.view","warehouse.update"),null,null,null);
+        var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(staff,null,List.of());
+        var input = new HashMap<String,Object>();
+        input.put("entityType","MasterAWB");
+        input.put("entityId",master.toString());
+        input.put("action","ASSIGN_SHELF");
+        input.put("requestId",request.toString());
+        assertEquals(400, controller.handle(input,auth).getStatusCode().value());
+        input.put("locationId",shelf.toString());
+        assertEquals(400, controller.handle(input,auth).getStatusCode().value());
+        db.update("update warehouse_zones set station_id=(select destination_station_id from master_awbs where id=?) where id=?", master,zone);
+        assertEquals(400, controller.handle(input,auth).getStatusCode().value());
+        assertEquals("WAREHOUSE",db.queryForObject("select workflow_status from master_awbs where id=?",String.class,master));
+        db.update("update storage_locations set max_weight=100 where id=?",shelf);
+        assertEquals(200,controller.handle(input,auth).getStatusCode().value());
+        assertEquals(200,controller.handle(input,auth).getStatusCode().value());
+        assertEquals(1, db.queryForObject("""
+                select count(*) from warehouse_inventory i join house_awbs h on i.house_awb_id=h.id
+                where i.master_awb_id=? and i.storage_location_id=? and i.status='RACKED' and h.workflow_status='STORED'
+                and i.quantity=h.pieces and i.weight=h.weight and i.volume=h.volume
+                """,Integer.class,master,shelf));
+        assertEquals(shelf.toString(),db.queryForObject("select metadata->'metadata'->>'locationId' from audit_logs where id=?",String.class,request));
     }
 
     @Test
