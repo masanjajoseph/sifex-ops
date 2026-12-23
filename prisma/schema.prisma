@@ -137,6 +137,15 @@ enum CustomsStatus {
 // ============================================
 
 model User {
+  employment EmployeeRecord? @relation("Employee")
+  employeeUpdates EmployeeRecord[] @relation("EmployeeOfficer")
+  contractsRecorded EmploymentContract[]
+  entitlements AnnualEntitlement[] @relation("AnnualHours")
+  entitlementsIssued AnnualEntitlement[] @relation("LeaveOfficer")
+  payrollPosted StaffPayroll[]
+  instalmentsCreated RepaymentInstalment[]
+  workforceActivity WorkforceSignature[] @relation("WorkforceSubject")
+  workforceApprovals WorkforceSignature[] @relation("WorkforceOfficer")
   pushSubscriptions StaffPushSubscription[]
   staffMfa StaffMfa?
   id            String     @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
@@ -2332,6 +2341,7 @@ model StaffMfa {
 }
 
 model StaffRequest {
+  instalments RepaymentInstalment[]
   id          String   @id @default(uuid()) @db.Uuid
   owner       String   @db.Uuid
   requester   String
@@ -2410,4 +2420,93 @@ model StaffPushSubscription {
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz
   @@index([userId], map: "staff_push_user")
   @@map("staff_push_subscriptions")
+}
+
+model EmployeeRecord {
+  employee String @id @db.Uuid
+  staffNumber String @unique @map("staff_number")
+  department String
+  title String
+  hiredOn DateTime @map("hired_on") @db.Date
+  updatedBy String @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  staff User @relation("Employee",fields:[employee],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  officer User @relation("EmployeeOfficer",fields:[updatedBy],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  contracts EmploymentContract[]
+  payroll StaffPayroll[]
+  @@map("employee_records")
+}
+model EmploymentContract {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employee String @db.Uuid
+  record EmployeeRecord @relation(fields:[employee],references:[employee],onDelete:NoAction,onUpdate:NoAction)
+  reference String @unique
+  type String
+  startsOn DateTime @map("starts_on") @db.Date
+  endsOn DateTime? @map("ends_on") @db.Date
+  grossSalary Int @map("gross_salary")
+  terms String
+  actor String @db.Uuid
+  officer User @relation(fields:[actor],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  signedAt DateTime @default(now()) @map("signed_at") @db.Timestamptz(6)
+  payroll StaffPayroll[]
+  @@unique([employee,startsOn])
+  @@map("employment_contracts")
+}
+model AnnualEntitlement {
+  employee String @db.Uuid
+  year Int
+  hours Decimal @db.Decimal(8,2)
+  actor String @db.Uuid
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  staff User @relation("AnnualHours",fields:[employee],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  officer User @relation("LeaveOfficer",fields:[actor],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@id([employee,year])
+  @@map("annual_entitlements")
+}
+model StaffPayroll {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employee String @db.Uuid
+  record EmployeeRecord @relation(fields:[employee],references:[employee],onDelete:NoAction,onUpdate:NoAction)
+  period DateTime @db.Date
+  contractId String @map("contract_id") @db.Uuid
+  contract EmploymentContract @relation(fields:[contractId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  gross Int
+  loans Int
+  advances Int
+  other Int
+  reason String
+  net Int
+  actor String @db.Uuid
+  officer User @relation(fields:[actor],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  signedAt DateTime @default(now()) @map("signed_at") @db.Timestamptz(6)
+  instalments RepaymentInstalment[]
+  @@unique([employee,period])
+  @@map("staff_payroll")
+}
+model RepaymentInstalment {
+  requestId String @map("request_id") @db.Uuid
+  request StaffRequest @relation(fields:[requestId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  dueMonth DateTime @map("due_month") @db.Date
+  amount Int
+  payrollId String? @map("payroll_id") @db.Uuid
+  payroll StaffPayroll? @relation(fields:[payrollId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  actor String @db.Uuid
+  officer User @relation(fields:[actor],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@id([requestId,dueMonth])
+  @@index([payrollId],map:"repayment_payroll")
+  @@map("repayment_instalments")
+}
+model WorkforceSignature {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actor String @db.Uuid
+  employee String @db.Uuid
+  action String
+  details Json
+  signature String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  staff User @relation("WorkforceSubject",fields:[employee],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  officer User @relation("WorkforceOfficer",fields:[actor],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@map("workforce_signatures")
 }

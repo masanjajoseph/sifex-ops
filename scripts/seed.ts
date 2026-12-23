@@ -124,6 +124,9 @@ const SYSTEM_PERMISSIONS: PermDef[] = [
   ...generateCrud("customers", "Customers"),
   ...generateCrud("hr", "HR"),
   { code: "hr.supervise", name: "Review assigned leave", module: PermissionModule.HR, description: "Review assigned leave" },
+  {code:"hr.records",name:"Employee records",module:PermissionModule.HR,description:"Manage employees and contracts"},
+  {code:"finance.payroll",name:"Payroll",module:PermissionModule.FINANCE,description:"Manage payroll and loan schedules"},
+  {code:"finance.monthly",name:"Monthly reports",module:PermissionModule.FINANCE,description:"View monthly financial reports"},
   { code: "hr.leave", name: "Decide leave requests", module: PermissionModule.HR, description: "Approve or decline employee leave" },
   ...["review","authorize","sign","pay"].map(action => ({ code: "finance."+action, name: "Staff payments: "+action, module: PermissionModule.FINANCE, description: "Staff payment workflow: "+action })),
   { code: "hr.attendance", name: "Manage Attendance", module: PermissionModule.HR, description: "Can manage employee attendance" },
@@ -178,10 +181,10 @@ interface RolePermMap {
 }
 
 const ROLE_PERMISSIONS: RolePermMap[] = [
-  { roleCode: "ACCOUNTANT", permissionCodes: ["finance.sign","finance.pay"] },
+  { roleCode: "ACCOUNTANT", permissionCodes: ["finance.sign","finance.pay","finance.payroll","finance.monthly"] },
   { roleCode: "LEAVE_SUPERVISOR", permissionCodes: ["hr.supervise"] },
-  { roleCode: "HR_MANAGER", permissionCodes: ["hr.view","hr.leave"] },
-  { roleCode: "MANAGING_DIRECTOR", permissionCodes: ["finance.authorize"] },
+  { roleCode: "HR_MANAGER", permissionCodes: ["hr.view","hr.leave","hr.records"] },
+  { roleCode: "MANAGING_DIRECTOR", permissionCodes: ["finance.authorize","finance.monthly"] },
   { roleCode: "RIDER", permissionCodes: ["driver.view", "driver.update"] },
   {
     roleCode: "SUPER_ADMIN",
@@ -240,7 +243,7 @@ const ROLE_PERMISSIONS: RolePermMap[] = [
   },
   {
     roleCode: "FINANCE_MANAGER",
-    permissionCodes: ["finance.review",
+    permissionCodes: ["finance.review","finance.monthly",
       "billing.view", "billing.create", "billing.update", "billing.delete", "billing.approve", "billing.payment",
       "customers.view", "customers.create", "customers.update",
       "master-awb.view", "house-awb.view",
@@ -295,7 +298,7 @@ const ROLE_PERMISSIONS: RolePermMap[] = [
   },
   {
     roleCode: "CEO",
-    permissionCodes: ["finance.authorize",
+    permissionCodes: ["finance.authorize","finance.monthly",
       "reports.view", "reports.export",
       "tracking.view",
       "billing.view",

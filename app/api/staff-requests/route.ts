@@ -113,8 +113,8 @@ const command = z.intersection(
       action: z.literal("APPROVE"),
       details: z.object({
         remarks: textField,
-        before: z.string().regex(/^\d{1,5}(\.\d{1,2})?$/),
-        after: z.string().regex(/^-?\d{1,5}(\.\d{1,2})?$/),
+        before: z.string().regex(/^\d{1,5}(\.\d{1,2})?$/).optional(),
+        after: z.string().regex(/^-?\d{1,5}(\.\d{1,2})?$/).optional(),
       }),
     }),
     z.object({

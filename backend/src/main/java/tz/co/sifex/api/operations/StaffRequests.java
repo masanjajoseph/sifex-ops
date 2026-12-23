@@ -230,6 +230,8 @@ method,reference,created_at,updated_at from staff_requests where
         if (submit) {
             boolean leave = "LEAVE".equals(data.get("kind"));
             if (leave) {
+                if ("Annual".equals(data.get("category")) && !data.get("startDay").toString().substring(0,4).equals(data.get("endDay").toString().substring(0,4)))
+                    return error(400,"Submit annual leave separately for each calendar year.");
                 p.addValue("start", data.get("startDay")).addValue("end", data.get("endDay"));
                 if (!store.rows(
                                 """
@@ -268,6 +270,24 @@ and start_day<=:end and end_day>=:start
                 return error(403, "This action is not available to you at this stage.");
             if (action.equals("REJECT") && !previous.equals(data.get("expectedStage")))
                 return error(409, "Request changed. Review the current stage before signing.");
+            if(action.equals("APPROVE") && !"Annual".equals(old.get("category"))
+                    && (!(data.get("details") instanceof Map<?,?> office) || !office.containsKey("before") || !office.containsKey("after")))
+                return error(400,"Record the leave balance before and after approval.");
+            if (action.equals("APPROVE") && "Annual".equals(old.get("category"))) {
+                UUID employee = (UUID)old.get("owner");
+                int year = Integer.parseInt(old.get("startDay").toString().substring(0,4));
+                var ep = param("employee",employee).addValue("year",year);
+                store.rows("select id from users where id=:employee for no key update",ep);
+                var limits = store.rows("select hours from annual_entitlements where employee=:employee and year=:year",ep);
+                if (limits.isEmpty()) return error(409,"Set the employee’s annual leave entitlement first.");
+                var before = ((java.math.BigDecimal)limits.getFirst().get("hours")).subtract(WorkforceController.used(store,employee,year));
+                if(history(old).isEmpty() || !(history(old).getFirst().get("details") instanceof Map<?,?> form) || form.get("hours")==null)
+                    return error(409,"Leave hours missing. Request a corrected form.");
+                var requested = new java.math.BigDecimal(form.get("hours").toString());
+                if(requested.signum()<=0 || requested.compareTo(before)>0) return error(409,"Insufficient annual leave balance.");
+                entry.put("details",Map.of("remarks",((Map<?,?>)data.get("details")).get("remarks"),
+                        "before",before.toPlainString(),"after",before.subtract(requested).toPlainString()));
+            }
             if (action.equals("SIGN")) {
                 var seals = store.rows("select image from company_seals where id='payments'", p);
                 if (seals.isEmpty())
@@ -286,6 +306,13 @@ and start_day<=:end and end_day>=:start
                             values,
                             "status history seal reference method",
                             true);
+        }
+        if(action.equals("RECEIVE") && "SALARY_ADVANCE".equals(row.get("kind"))) {
+            store.db.update("""
+                insert into repayment_instalments(request_id,due_month,amount,actor)
+                values(:request,:due,:amount,:actor)
+                """,p.addValue("request",row.get("id")).addValue("amount",row.get("amount"))
+                      .addValue("due",YearMonth.parse(row.get("repayment").toString()).atDay(1)));
         }
         if (action.equals("PAY") && "PETTY_CASH".equals(row.get("kind"))) {
             var voucher = new HashMap<>(row);
