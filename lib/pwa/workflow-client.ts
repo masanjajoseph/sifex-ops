@@ -1,8 +1,10 @@
 "use client";
 
+import { useSession } from "next-auth/react";
 import {
   enqueueWorkflowAction,
-  isOnlineOnlyAction,
+  canQueue,
+  getOutboxItems,
   type WorkflowActionInput,
 } from "./outbox";
 
@@ -14,92 +16,76 @@ export interface WorkflowActionResult {
   error?: string;
 }
 
-async function parseBody(response: Response): Promise<any> {
-  return response.json().catch(() => null);
+export function useWorkflowAction() {
+  const { data } = useSession();
+  return (input: WorkflowActionInput) => postWorkflowAction(input, data?.user?.id);
 }
 
-/**
- * Submit a workflow transition. When the device is offline (or the request
- * fails at the network layer) the action is stored in the local outbox and
- * replayed later. The server remains the sole authority: replayed actions are
- * checked against the current workflow state before they are submitted again.
- */
 export async function postWorkflowAction(
   input: WorkflowActionInput,
+  ownerId?: string
 ): Promise<WorkflowActionResult> {
-  const offline = typeof navigator !== "undefined" && !navigator.onLine;
-
-  if (offline) {
-    if (isOnlineOnlyAction(input.action)) {
+  const failed = (error: string): WorkflowActionResult => ({
+    ok: false,
+    queued: false,
+    status: 0,
+    data: null,
+    error,
+  });
+  if (!ownerId) return failed("Please sign in before updating the shipment.");
+  const requestId = crypto.randomUUID();
+  const queueable = canQueue(input);
+  async function save() {
+    if (!queueable || !ownerId)
+      return failed("Reconnect and verify the current status before continuing.");
+    try {
+      const item = await enqueueWorkflowAction(input, ownerId, requestId);
       return {
-        ok: false,
-        queued: false,
-        status: 0,
-        data: null,
-        error:
-          "Payment confirmation requires an internet connection. Reconnect and confirm the payment again.",
-      };
-    }
-    const item = await enqueueWorkflowAction(input);
-    return {
-      ok: true,
-      queued: true,
-      status: 202,
-      data: {
-        success: true,
+        ok: true,
         queued: true,
-        outboxId: item.id,
-        message: "Saved on this device. It will sync when you are back online.",
-      },
-    };
+        status: 202,
+        data: {
+          success: true,
+          queued: true,
+          outboxId: item.id,
+          message: "Saved on this device. It will sync when you are back online.",
+        },
+      };
+    } catch (error) {
+      return failed(error instanceof Error ? error.message : "Could not save on this device.");
+    }
   }
-
+  if (!navigator.onLine) return save();
+  // Do not overtake an earlier offline action on this record.
+  const pending = await getOutboxItems(ownerId).catch(() => []);
+  if (
+    pending.some((item) => item.entityId === input.entityId && item.entityType === input.entityType)
+  )
+    return save();
   try {
     const response = await fetch("/api/workflow", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        entityType: input.entityType,
-        entityId: input.entityId,
-        action: input.action,
-        metadata: input.metadata,
-        locationId: input.locationId,
-      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(30000),
+      body: JSON.stringify({ ...input, ownerId, requestId: queueable ? requestId : undefined }),
     });
-    const data = await parseBody(response);
+    const data = await response.json().catch(() => null);
+    if (
+      queueable &&
+      ([408, 502, 503, 504].includes(response.status) ||
+        (response.ok && data?.data?.auditLogId !== requestId))
+    )
+      return save();
+    const ok = response.ok && data?.success === true;
     return {
-      ok: response.ok,
+      ok,
       queued: false,
       status: response.status,
       data,
-      error: response.ok
-        ? undefined
-        : data?.error || data?.message || `Action failed (${response.status})`,
+      error: ok ? undefined : data?.error || data?.message || "Action not confirmed.",
     };
-  } catch (error) {
-    if (isOnlineOnlyAction(input.action)) {
-      return {
-        ok: false,
-        queued: false,
-        status: 0,
-        data: null,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Payment confirmation requires an internet connection.",
-      };
-    }
-    const item = await enqueueWorkflowAction(input);
-    return {
-      ok: true,
-      queued: true,
-      status: 202,
-      data: {
-        success: true,
-        queued: true,
-        outboxId: item.id,
-        message: "Network unavailable. Saved on this device and will sync automatically.",
-      },
-    };
+  } catch {
+    return save();
   }
 }

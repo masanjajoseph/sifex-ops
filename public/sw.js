@@ -19,6 +19,8 @@ const CACHEABLE_API_PREFIXES = [
   "/api/dashboard/export",
   "/api/dashboard/import",
   "/api/stations",
+  "/api/warehouse/zones",
+  "/api/dashboard/warehouse",
 ];
 async function precacheOfflinePage(cache) {
   try {

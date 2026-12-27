@@ -74,6 +74,10 @@ public class MasterAwbController {
                        m.chargeable_weight as "chargeableWeight", m.volume_weight as "volumeWeight", m.length, m.width, m.height, m.volume,
                        m.currency, m.customs_value as "customsValue", m.payment_mode::text as "paymentMode", m.shipment_type::text as "shipmentType",
                        m.cargo_status::text as "cargoStatus", m.workflow_stage::text as "workflowStage", m.workflow_status as "workflowStatus",
+                       (select string_agg(distinct concat(z.code,' / ',l.code), ', ' order by concat(z.code,' / ',l.code))
+                        from warehouse_inventory wi join storage_locations l on wi.storage_location_id=l.id
+                        join warehouse_zones z on z.id=l.zone_id
+                        where wi.master_awb_id=m.id and wi.deleted_at is null and wi.status='RACKED') as "storageLabel",
                        m.warehouse_status::text as "warehouseStatus", m.billing_status::text as "billingStatus",
                        m.origin_station_id::text as "originStationId", m.destination_station_id::text as "destinationStationId", m.current_station_id::text as "currentStationId",
                        m.airline_id as "airlineId", m.flight_number as "flightNumber", m.departure_time as "departureTime", m.arrival_time as "arrivalTime",
@@ -290,6 +294,10 @@ public class MasterAwbController {
                        m.chargeable_weight as "chargeableWeight", m.volume_weight as "volumeWeight", m.length, m.width, m.height, m.volume,
                        m.currency, m.customs_value as "customsValue", m.payment_mode::text as "paymentMode", m.shipment_type::text as "shipmentType",
                        m.cargo_status::text as "cargoStatus", m.workflow_stage::text as "workflowStage", m.workflow_status as "workflowStatus",
+                       (select string_agg(distinct concat(z.code,' / ',l.code), ', ' order by concat(z.code,' / ',l.code))
+                        from warehouse_inventory wi join storage_locations l on wi.storage_location_id=l.id
+                        join warehouse_zones z on z.id=l.zone_id
+                        where wi.master_awb_id=m.id and wi.deleted_at is null and wi.status='RACKED') as "storageLabel",
                        m.warehouse_status::text as "warehouseStatus", m.billing_status::text as "billingStatus",
                        m.origin_station_id::text as "originStationId", m.destination_station_id::text as "destinationStationId",
                        m.airline_id as "airlineId", m.flight_number as "flightNumber", m.departure_time as "departureTime", m.arrival_time as "arrivalTime",

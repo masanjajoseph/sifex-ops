@@ -62,17 +62,42 @@ select id,password,email from users where email=:email and deleted_at is null an
         if (users.isEmpty()
                 || !encoder.matches(form.password(), (String) users.getFirst().get("password")))
             return ResponseEntity.status(401).build();
-        String key = mfa.prepare(users.getFirst().get("id").toString(), false);
+        String key = mfa.prepare(users.getFirst().get("id").toString(), null);
         return ResponseEntity.ok(key == null ? Map.of() : Map.of("key", key));
     }
 
+    @GetMapping("/api/v2/user/security")
+    public Map<String,Object> security(@AuthenticationPrincipal AuthenticatedUser user,
+            @RequestAttribute("staffSession") UUID sid) {
+        var params=Map.of("id",UUID.fromString(user.userId()),"sid",sid);
+        return Map.of("sessions",db.queryForList("""
+            select id, device, created_at as "createdAt", expires_at as "expiresAt", id=:sid as current,
+                   recovered and id=:sid and created_at>now()-interval '10 minutes' as recovery
+            from staff_sessions where user_id=:id and expires_at>now() order by created_at desc
+            """,params), "remaining",db.queryForObject("select count(*) from staff_recovery_codes where user_id=:id",params,Integer.class));
+    }
+
+    @PostMapping("/api/v2/user/security")
+    @Transactional
+    public ResponseEntity<?> revoke(@AuthenticationPrincipal AuthenticatedUser user,
+            @RequestAttribute("staffSession") UUID sid, @RequestBody Map<String,String> body) {
+        String target=body.get("target");
+        if(target==null) return ResponseEntity.badRequest().build();
+        boolean others="others".equals(target);
+        UUID selected=others || "current".equals(target)?sid:UUID.fromString(target);
+        var params=Map.of("id",UUID.fromString(user.userId()),"target",selected);
+        int count=db.update("delete from staff_sessions where user_id=:id and id"+(others?"<>":"=")+":target",params);
+        if(count>0) db.update("insert into audit_logs(user_id,action,entity,entity_id) values (:id,'UPDATE','StaffSession',:target)",params);
+        return ResponseEntity.ok(Map.of("revoked",count));
+    }
+
     @PostMapping("/api/v2/user/authenticator")
-    public ResponseEntity<?> replace(
+    public ResponseEntity<?> replace(@RequestAttribute("staffSession") UUID sid,
             @RequestBody Map<String, String> body, @AuthenticationPrincipal AuthenticatedUser user)
             throws Exception {
         String id = user.userId(), code = body.get("code");
         if ("confirm".equals(body.get("action"))) {
-            boolean ok = mfa.confirmReplacement(id, code);
+            boolean ok = mfa.confirmReplacement(id, code, sid);
             return ResponseEntity.status(ok ? 200 : 400).body(Map.of("ok", ok));
         }
         var account =
@@ -81,8 +106,15 @@ select id,password,email from users where email=:email and deleted_at is null an
                         Map.of("id", UUID.fromString(id)));
         if (body.get("password") == null
                 || !encoder.matches(body.get("password"), (String) account.get("password"))
-                || !mfa.verify(id, code)) return ResponseEntity.status(403).build();
-        String key = mfa.prepare(id, true);
+                 ) return ResponseEntity.status(403).build();
+        boolean generate = "codes".equals(body.get("action"));
+        boolean recovering = !generate && Boolean.TRUE.equals(db.queryForObject("""
+                select exists(select 1 from staff_sessions where id=:sid and user_id=:id and recovered
+                and created_at>now()-interval '10 minutes')
+                """,Map.of("sid",sid,"id",UUID.fromString(id)),Boolean.class));
+        if (!recovering && !mfa.verify(id, code)) return ResponseEntity.status(403).build();
+        if (generate) return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(Map.of("codes",mfa.generate(id)));
+        String key = mfa.prepare(id, sid);
         return key == null
                 ? ResponseEntity.status(409).build()
                 : ResponseEntity.ok(Map.of("key", key, "email", account.get("email")));

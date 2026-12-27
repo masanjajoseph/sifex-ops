@@ -1,10 +1,11 @@
 package tz.co.sifex.api.operations;
 
+import tz.co.sifex.api.security.SigningPin;
 import static tz.co.sifex.api.operations.Records.*;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.*;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -15,7 +16,6 @@ import java.util.*;
 @RequestMapping("/internal/staff")
 public class StaffRequests {
     private final Records store;
-    private final BCryptPasswordEncoder bcrypt = new BCryptPasswordEncoder();
 
     public StaffRequests(Records store) {
         this.store = store;
@@ -199,44 +199,18 @@ method,reference,created_at,updated_at from staff_requests where
         var data = body.command;
         String action = (String) data.get("action");
         var p = param("actor", actor).addValue("id", data.get("id"));
-        var accounts =
-                store.rows(
-                        """
-select u.signature_pin,u.signature_image,concat(u.first_name,' ',u.last_name) as name,
-m.pin_blocked_until>now() as blocked from staff_mfa m join users u on u.id=m.user_id
-where u.id=:actor and u.deleted_at is null and u.status='ACTIVE' and m.pending_until is null
-for update of m for share of u
-""",
-                        p);
-        if (accounts.isEmpty()) return error(403, "Active staff account and MFA required.");
-        var account = accounts.getFirst();
-        if (Boolean.TRUE.equals(account.get("blocked")))
-            return error(429, "Too many attempts. Wait five minutes.");
         var permissions = grants(actor);
         boolean expense = Set.of("EXPENSE", "SETTLE").contains(action);
         if (expense && !permissions.contains("finance.pay"))
             return error(403, "Accountant permission required.");
-        String hash = (String) account.get("signaturePin");
-        if (hash == null || Objects.toString(account.get("signatureImage"), "").isBlank())
-            return error(400, "Set your signature image and PIN in My settings first.");
-        if (!bcrypt.matches((String) data.get("pin"), hash)) {
-            store.db.update(
-                    """
-update staff_mfa set pin_failures=(pin_failures+1)%5,
-pin_blocked_until=case when pin_failures>=4 then now()+interval '5 minutes' end where user_id=:actor
-""",
-                    p);
-            return error(403, "Incorrect signing PIN.");
-        }
-        store.db.update(
-                "update staff_mfa set pin_failures=0,pin_blocked_until=null where user_id=:actor",
-                p);
+        var signature = SigningPin.verify(store.db,actor,data.get("pin"));
+        if(signature.denial()!=null) return signature.denial();
         var entry = new HashMap<String, Object>();
         entry.put("actor", actor.toString());
         entry.put("action", action);
         entry.put("at", Instant.now().toString());
-        entry.put("image", account.get("signatureImage"));
-        entry.put("name", account.get("name"));
+        entry.put("image", signature.image());
+        entry.put("name", signature.name());
         entry.put("note", data.getOrDefault("note", ""));
         if (data.containsKey("details")) entry.put("details", data.get("details"));
         if (data.containsKey("reference")) {
@@ -256,6 +230,8 @@ pin_blocked_until=case when pin_failures>=4 then now()+interval '5 minutes' end 
         if (submit) {
             boolean leave = "LEAVE".equals(data.get("kind"));
             if (leave) {
+                if ("Annual".equals(data.get("category")) && !data.get("startDay").toString().substring(0,4).equals(data.get("endDay").toString().substring(0,4)))
+                    return error(400,"Submit annual leave separately for each calendar year.");
                 p.addValue("start", data.get("startDay")).addValue("end", data.get("endDay"));
                 if (!store.rows(
                                 """
@@ -294,6 +270,24 @@ and start_day<=:end and end_day>=:start
                 return error(403, "This action is not available to you at this stage.");
             if (action.equals("REJECT") && !previous.equals(data.get("expectedStage")))
                 return error(409, "Request changed. Review the current stage before signing.");
+            if(action.equals("APPROVE") && !"Annual".equals(old.get("category"))
+                    && (!(data.get("details") instanceof Map<?,?> office) || !office.containsKey("before") || !office.containsKey("after")))
+                return error(400,"Record the leave balance before and after approval.");
+            if (action.equals("APPROVE") && "Annual".equals(old.get("category"))) {
+                UUID employee = (UUID)old.get("owner");
+                int year = Integer.parseInt(old.get("startDay").toString().substring(0,4));
+                var ep = param("employee",employee).addValue("year",year);
+                store.rows("select id from users where id=:employee for no key update",ep);
+                var limits = store.rows("select hours from annual_entitlements where employee=:employee and year=:year",ep);
+                if (limits.isEmpty()) return error(409,"Set the employee’s annual leave entitlement first.");
+                var before = ((java.math.BigDecimal)limits.getFirst().get("hours")).subtract(WorkforceController.used(store,employee,year));
+                if(history(old).isEmpty() || !(history(old).getFirst().get("details") instanceof Map<?,?> form) || form.get("hours")==null)
+                    return error(409,"Leave hours missing. Request a corrected form.");
+                var requested = new java.math.BigDecimal(form.get("hours").toString());
+                if(requested.signum()<=0 || requested.compareTo(before)>0) return error(409,"Insufficient annual leave balance.");
+                entry.put("details",Map.of("remarks",((Map<?,?>)data.get("details")).get("remarks"),
+                        "before",before.toPlainString(),"after",before.subtract(requested).toPlainString()));
+            }
             if (action.equals("SIGN")) {
                 var seals = store.rows("select image from company_seals where id='payments'", p);
                 if (seals.isEmpty())
@@ -312,6 +306,13 @@ and start_day<=:end and end_day>=:start
                             values,
                             "status history seal reference method",
                             true);
+        }
+        if(action.equals("RECEIVE") && "SALARY_ADVANCE".equals(row.get("kind"))) {
+            store.db.update("""
+                insert into repayment_instalments(request_id,due_month,amount,actor)
+                values(:request,:due,:amount,:actor)
+                """,p.addValue("request",row.get("id")).addValue("amount",row.get("amount"))
+                      .addValue("due",YearMonth.parse(row.get("repayment").toString()).atDay(1)));
         }
         if (action.equals("PAY") && "PETTY_CASH".equals(row.get("kind"))) {
             var voucher = new HashMap<>(row);

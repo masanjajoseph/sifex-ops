@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 export async function POST(req: Request) {
   const user = (await auth())?.user;
   if (!user?.id) return new Response(null, { status: 401 });
+  if (!req.headers.get("content-type")?.startsWith("application/json")) return new Response(null, { status: 415 });
   const body = await req.json().catch(() => null);
   if (typeof body?.code !== "string") return new Response(null, { status: 400 });
   const { data, status } = await springApiFetch("/api/v2/user/authenticator", {
@@ -12,7 +13,7 @@ export async function POST(req: Request) {
     method: "POST",
     body: JSON.stringify(body),
   });
-  if (status !== 200 || !data?.key) return Response.json(data, { status });
+  if (status !== 200 || !data?.key) return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
   const uri = new TOTP({
     issuer: "Sifex",
     label: data.email,

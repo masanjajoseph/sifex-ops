@@ -16,6 +16,7 @@ import {
 import { OfficeDocument } from './OfficeDocument';
 import { OfficeFields } from './OfficeFields';
 import { useSession } from 'next-auth/react';
+import { Workforce } from './Workforce';
 import { Expenses } from './Expenses';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -351,6 +352,7 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
           }
         />
       </div>
+      {!details && <Workforce scope={scope} permissions={session?.user?.permissions ?? []} />}
       {staff && (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5 print:hidden">
           {(Object.keys(kinds) as Kind[]).map((k) => {
@@ -598,7 +600,12 @@ export function StaffRequests({ scope }: { scope: keyof typeof names }) {
               {action && (
                 <form key={action} onSubmit={sign} className="mt-4 space-y-3 print:hidden">
                   <strong>{labels[action]}</strong>
-                  <OfficeFields kind={action} />
+                  {action === 'APPROVE' && selected?.category === 'Annual' ? (
+                    <label className="block">Remarks
+                      <input className={field} required maxLength={150} name="info.remarks" />
+                      <span className="text-xs text-slate-500">Approved hours will be deducted from the employee’s annual balance.</span>
+                    </label>
+                  ) : <OfficeFields kind={action} />}
                   {action === 'REJECT' && (
                     <label className="block">
                       Reason

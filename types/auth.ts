@@ -3,6 +3,7 @@ import "next-auth/jwt";
 
 declare module "next-auth" {
   interface User {
+    sessionId?: string;
     id: string;
     name?: string | null;
     email?: string | null;
@@ -13,6 +14,7 @@ declare module "next-auth" {
 
   interface Session {
     user: {
+      sessionId?: string;
       id: string;
       email: string;
       name: string;

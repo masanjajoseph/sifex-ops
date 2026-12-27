@@ -118,18 +118,26 @@ public class DeliveryTaskController {
     }
 
     @PatchMapping("/{id}")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> patch(@PathVariable String id, @RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser user = user(authentication);
         if (user == null) return unauthorized();
-        if ((body.containsKey("assignedRiderId") || body.containsKey("assignedById") || "ASSIGNED".equals(body.get("status")))
+        String requestedStatus = s(body.get("status"));
+        if ((body.containsKey("assignedRiderId") || body.containsKey("assignedById") || "ASSIGNED".equals(requestedStatus))
                 && !user.hasPermission("delivery.assign")) return ResponseEntity.status(403).build();
-        List<Map<String, Object>> existingRows = jdbc.queryForList("select id::text as id, status::text as status, assigned_rider_id::text as assigned_rider_id, assigned_at, started_at, arrived_at, delivered_at, completed_at, cancelled_at from delivery_tasks where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
+        List<Map<String, Object>> existingRows = jdbc.queryForList("select id::text as id, status::text as status, house_awb_id,assigned_rider_id::text as assigned_rider_id, assigned_at, started_at, arrived_at, delivered_at, completed_at, cancelled_at from delivery_tasks where id=:id::uuid and deleted_at is null for update", new MapSqlParameterSource("id", UUID.fromString(id)));
         if (existingRows.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Delivery task not found"));
         Map<String, Object> existing = existingRows.get(0);
         String currentStatus = String.valueOf(existing.get("status"));
 
+        if (body.containsKey("signature")) return ResponseEntity.badRequest().body(Map.of("error","Use signed delivery confirmation."));
+        if (List.of("DELIVERED","COMPLETED","CANCELLED").contains(currentStatus)
+                && !(currentStatus.equals("DELIVERED") && "COMPLETED".equals(requestedStatus) && body.size()==1))
+            return ResponseEntity.status(409).body(Map.of("error","This delivery task is closed."));
+        if (existing.get("house_awb_id") != null && ("DELIVERED".equals(requestedStatus) ||
+                ("COMPLETED".equals(requestedStatus) && !"DELIVERED".equals(currentStatus))))
+            return ResponseEntity.status(403).body(Map.of("error","Driver and recipient PINs required."));
         String requestedRiderId = s(body.get("assignedRiderId"));
-        String requestedStatus = s(body.get("status"));
         if (requestedStatus == null && requestedRiderId != null && "WAITING_ASSIGNMENT".equals(currentStatus)) {
             requestedStatus = "ASSIGNED";
         }
@@ -137,6 +145,8 @@ public class DeliveryTaskController {
         boolean engineHandledStatus = false;
         if (requestedStatus != null && !requestedStatus.equals(currentStatus)) {
             Optional<WorkflowTransitionDef> transition = findTransitionByStatuses(currentStatus, requestedStatus);
+            if (transition.isEmpty() && !"CANCELLED".equals(requestedStatus))
+                return ResponseEntity.status(409).body(Map.of("error","Invalid delivery transition."));
             if (transition.isPresent()) {
                 Map<String, Object> meta = new HashMap<>(body);
                 meta.put("action", transition.get().action());
@@ -157,7 +167,7 @@ public class DeliveryTaskController {
         addSet(sets, params, body, "deliveryAddress", "delivery_address", false);
         addSet(sets, params, body, "recipientName", "recipient_name", false);
         addSet(sets, params, body, "recipientPhone", "recipient_phone", false);
-        addSet(sets, params, body, "signature", "signature", false);
+
         addSet(sets, params, body, "notes", "notes", false);
         addSet(sets, params, body, "cancelReason", "cancel_reason", false);
 
@@ -166,19 +176,10 @@ public class DeliveryTaskController {
                 sets.add("assigned_rider_id = :assignedRiderId::uuid"); params.addValue("assignedRiderId", requestedRiderId);
                 sets.add("assigned_by_id = :assignedById::uuid"); params.addValue("assignedById", user.userId());
                 if (existing.get("assigned_at") == null) sets.add("assigned_at = now()");
-                if (requestedStatus == null) requestedStatus = "ASSIGNED";
             }
-            if (requestedStatus != null && !requestedStatus.equals(currentStatus)) {
-                sets.add("status = cast(:status as \"DeliveryTaskStatus\")"); params.addValue("status", requestedStatus);
-                switch (requestedStatus) {
-                    case "ASSIGNED" -> { if (existing.get("assigned_at") == null) sets.add("assigned_at = now()"); }
-                    case "STARTED" -> { if (existing.get("started_at") == null) sets.add("started_at = now()"); }
-                    case "ARRIVED" -> { if (existing.get("arrived_at") == null) sets.add("arrived_at = now()"); }
-                    case "DELIVERED" -> { if (existing.get("delivered_at") == null) sets.add("delivered_at = now()"); }
-                    case "COMPLETED" -> { if (existing.get("completed_at") == null) sets.add("completed_at = now()"); }
-                    case "CANCELLED" -> { if (existing.get("cancelled_at") == null) sets.add("cancelled_at = now()"); }
-                    default -> {}
-                }
+            if ("CANCELLED".equals(requestedStatus)) {
+                sets.add("status = 'CANCELLED'");
+                sets.add("cancelled_at = now()");
             }
         } else {
             // engine handled status; still allow rider assignment metadata if explicitly provided

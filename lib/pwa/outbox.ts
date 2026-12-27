@@ -13,6 +13,7 @@ export type OutboxStatus = "PENDING" | "SYNCING" | "CONFLICT";
 
 export interface WorkflowOutboxItem {
   id: string;
+  ownerId: string;
   entityType: WorkflowEntityType;
   entityId: string;
   action: string;
@@ -47,17 +48,70 @@ const OUTBOX_EVENT = "sifex:outbox-changed";
 export const OUTBOX_SYNCED_EVENT = "sifex:outbox-synced";
 const STALE_SYNCING_MS = 2 * 60 * 1000;
 
-/**
- * Actions that must never be queued while offline. Payments are only valid
- * after the server has confirmed the transaction, so they stay online-only.
- */
-const ONLINE_ONLY_ACTIONS = new Set([
-  "RECEIVE_PAYMENT",
-  "CONFIRM_PAYMENT",
-  "PROCESS_PAYMENT",
-  "MARK_PAID",
-  "CONFIRM_BILLING",
+// Only operational transitions with known fields can be persisted. New actions,
+// payments, signatures and final handoffs stay online until explicitly supported.
+const offlineActions = new Set([
+  "ASSIGN_HAWB",
+  "ACCEPT_HAWB",
+  "ACCEPT_MAWB",
+  "START_LOADING",
+  "COMPLETE_LOADING",
+  "GENERATE_MANIFEST",
+  "ASSIGN_FLIGHT",
+  "DEPART_FLIGHT",
+  "MARK_IN_TRANSIT",
+  "MARK_PRE_ARRIVAL",
+  "CONFIRM_ARRIVAL",
+  "RECEIVE_MAWB",
+  "RECEIVE_HAWBS",
+  "VERIFY_PIECES",
+  "VERIFY_WEIGHT",
+  "VERIFY_DOCUMENTS",
+  "VERIFY_MANIFEST",
+  "START_CLEARANCE",
+  "SUBMIT_CUSTOMS",
+  "SCHEDULE_INSPECTION",
+  "ASSIGN_INSPECTION_LOCATION",
+  "COMPLETE_INSPECTION",
+  "CUSTOMS_RELEASED",
+  "RELEASE_CLEARANCE",
+  "REPORT_DAMAGE",
+  "REPORT_MISSING",
+  "REPORT_DISCREPANCY",
+  "REPORT_HOLD",
+  "RESOLVE_HOLD",
+  "RESOLVE_EXCEPTION",
+  "RECEIVE_INTO_WAREHOUSE",
+  "ASSIGN_SHELF",
+  "ASSIGN_BIN",
+  "SEND_TO_DELIVERY",
+  "SCHEDULE_DELIVERY",
+  "ASSIGN_RIDER",
+  "CHANGE_RIDER",
+  "START_DELIVERY",
+  "ARRIVE_AT_DESTINATION",
 ]);
+const fields = new Set([
+  "riderId",
+  "flightId",
+  "pieces",
+  "verifiedPieces",
+  "verifiedWeight",
+  "notes",
+  "reportType",
+]);
+export function canQueue(input: WorkflowActionInput) {
+  return (
+    input.entityType !== "BillingRecord" &&
+    offlineActions.has(input.action) &&
+    Object.entries(input.metadata ?? {}).every(([key, value]) =>
+      key === "hawbIds"
+        ? Array.isArray(value) && value.every((id) => typeof id === "string")
+        : fields.has(key) &&
+          (value == null || typeof value === "string" || typeof value === "number")
+    )
+  );
+}
 
 let dbPromise: Promise<IDBPDatabase<OutboxSchema>> | null = null;
 
@@ -76,7 +130,18 @@ function getDb(): Promise<IDBPDatabase<OutboxSchema>> {
   return dbPromise;
 }
 
+const channel =
+  typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel("sifex-workflow")
+    : null;
+if (channel)
+  channel.onmessage = ({ data }) => {
+    if (data === OUTBOX_EVENT || data === OUTBOX_SYNCED_EVENT)
+      window.dispatchEvent(new CustomEvent(data));
+  };
+
 function notifyOutboxChanged() {
+  channel?.postMessage(OUTBOX_EVENT);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(OUTBOX_EVENT));
   }
@@ -88,163 +153,88 @@ export function subscribeToOutbox(listener: () => void): () => void {
   return () => window.removeEventListener(OUTBOX_EVENT, listener);
 }
 
-export function isOnlineOnlyAction(action: string): boolean {
-  return ONLINE_ONLY_ACTIONS.has(action.toUpperCase());
-}
-
-function sameIntent(
-  item: WorkflowOutboxItem,
-  input: WorkflowActionInput,
-): boolean {
-  return (
-    item.status !== "CONFLICT" &&
-    item.entityType === input.entityType &&
-    item.entityId === input.entityId &&
-    item.action === input.action &&
-    JSON.stringify(item.metadata || {}) === JSON.stringify(input.metadata || {}) &&
-    (item.locationId || "") === (input.locationId || "")
-  );
-}
-
-let lastOutboxTimestamp = 0;
-
-function nextOutboxTimestamp(): number {
-  lastOutboxTimestamp = Math.max(Date.now(), lastOutboxTimestamp + 1);
-  return lastOutboxTimestamp;
-}
-
 export async function enqueueWorkflowAction(
   input: WorkflowActionInput,
-): Promise<WorkflowOutboxItem> {
-  if (isOnlineOnlyAction(input.action)) {
-    throw new Error(
-      "Payment confirmation requires an internet connection. This action was not queued.",
-    );
-  }
-
+  ownerId: string,
+  requestId: string
+) {
+  if (!ownerId || !canQueue(input)) throw Error("This action requires an online session.");
   const db = await getDb();
-  const existing = await db.getAll("workflowActions");
-  const duplicate = existing.find((item) => sameIntent(item, input));
-  if (duplicate) return duplicate;
-
-  const now = nextOutboxTimestamp();
+  const tx = db.transaction("workflowActions", "readwrite");
+  const items = await tx.store.index("by-created").getAll();
+  const duplicate = items.find(
+    (item) =>
+      item.ownerId === ownerId &&
+      item.entityId === input.entityId &&
+      item.entityType === input.entityType &&
+      item.action === input.action &&
+      item.locationId === input.locationId &&
+      JSON.stringify(item.metadata ?? {}) === JSON.stringify(input.metadata ?? {})
+  );
+  if (duplicate) {
+    if (duplicate.status === "CONFLICT")
+      throw Error("Review the previous action in Offline sync first.");
+    return duplicate;
+  }
+  const now = Math.max(Date.now(), (items.at(-1)?.createdAt ?? 0) + 1);
   const item: WorkflowOutboxItem = {
-    id:
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : `outbox-${now}-${Math.random().toString(36).slice(2)}`,
-    entityType: input.entityType,
-    entityId: input.entityId,
-    action: input.action,
-    metadata: input.metadata,
-    locationId: input.locationId,
+    ...input,
+    ownerId,
+    id: requestId,
     createdAt: now,
     updatedAt: now,
     attempts: 0,
     status: "PENDING",
   };
-
-  await db.put("workflowActions", item);
+  await tx.store.add(item);
+  await tx.done;
   notifyOutboxChanged();
   return item;
 }
 
-export async function getOutboxItems(): Promise<WorkflowOutboxItem[]> {
+export async function getOutboxItems(ownerId: string): Promise<WorkflowOutboxItem[]> {
+  if (!ownerId) return [];
   const db = await getDb();
-  const items = await db.getAllFromIndex("workflowActions", "by-created");
-  return items
-    .map((item) =>
-      item.status === "SYNCING" && Date.now() - item.updatedAt > STALE_SYNCING_MS
-        ? { ...item, status: "PENDING" as OutboxStatus }
-        : item,
-    )
-    .sort((a, b) => a.createdAt - b.createdAt);
+  return (await db.getAllFromIndex("workflowActions", "by-created")).filter(
+    (item) => item.ownerId === ownerId
+  );
 }
 
-export async function getPendingOutboxCount(): Promise<number> {
-  const items = await getOutboxItems();
-  return items.filter((item) => item.status !== "CONFLICT").length;
-}
-
-export async function removeOutboxItem(id: string): Promise<void> {
+// Read and modify under a single IndexedDB lock across tabs. A response arriving
+// after sign-out or lease expiry must never recreate or overwrite an entry.
+async function change(
+  ownerId: string,
+  id: string,
+  update: (item: WorkflowOutboxItem) => WorkflowOutboxItem | null | undefined
+) {
   const db = await getDb();
-  await db.delete("workflowActions", id);
-  notifyOutboxChanged();
-}
-
-export async function retryOutboxItem(id: string): Promise<void> {
-  const db = await getDb();
-  const item = await db.get("workflowActions", id);
-  if (!item) return;
-  item.status = "PENDING";
-  item.lastError = undefined;
-  item.updatedAt = Date.now();
-  await db.put("workflowActions", item);
-  notifyOutboxChanged();
-}
-
-export async function clearConflictedOutboxItems(): Promise<number> {
-  const db = await getDb();
-  const items = await db.getAll("workflowActions");
-  const confirmed = items.filter((item) => item.status === "CONFLICT");
   const tx = db.transaction("workflowActions", "readwrite");
-  for (const item of confirmed) {
-    await tx.store.delete(item.id);
-  }
+  const item = await tx.store.get(id);
+  if (!item || !ownerId || item.ownerId !== ownerId) return;
+  const next = update(item);
+  if (next === undefined) return;
+  if (next === null) await tx.store.delete(id);
+  else await tx.store.put(next);
   await tx.done;
-  if (confirmed.length) notifyOutboxChanged();
-  return confirmed.length;
+  notifyOutboxChanged();
+  return next;
 }
-
-export async function clearWorkflowOutbox(): Promise<void> {
+export function removeOutboxItem(ownerId: string, id: string) {
+  return change(ownerId, id, (item) =>
+    item.status === "SYNCING" && Date.now() - item.updatedAt < STALE_SYNCING_MS ? undefined : null
+  );
+}
+export function retryOutboxItem(ownerId: string, id: string) {
+  return change(ownerId, id, (item) =>
+    item.status === "CONFLICT"
+      ? { ...item, status: "PENDING", lastError: undefined, updatedAt: Date.now() }
+      : undefined
+  );
+}
+export async function clearWorkflowOutbox() {
   const db = await getDb();
   await db.clear("workflowActions");
   notifyOutboxChanged();
-}
-
-async function markSyncing(item: WorkflowOutboxItem): Promise<WorkflowOutboxItem> {
-  const db = await getDb();
-  const next: WorkflowOutboxItem = {
-    ...item,
-    status: "SYNCING",
-    updatedAt: Date.now(),
-  };
-  await db.put("workflowActions", next);
-  return next;
-}
-
-async function markPending(
-  item: WorkflowOutboxItem,
-  error: string,
-): Promise<void> {
-  const db = await getDb();
-  await db.put("workflowActions", {
-    ...item,
-    status: "PENDING",
-    attempts: item.attempts + 1,
-    lastError: error,
-    updatedAt: Date.now(),
-  });
-  notifyOutboxChanged();
-}
-
-async function markConflict(
-  item: WorkflowOutboxItem,
-  error: string,
-): Promise<void> {
-  const db = await getDb();
-  await db.put("workflowActions", {
-    ...item,
-    status: "CONFLICT",
-    attempts: item.attempts + 1,
-    lastError: error,
-    updatedAt: Date.now(),
-  });
-  notifyOutboxChanged();
-}
-
-interface AvailableAction {
-  action: string;
 }
 
 export interface FlushResult {
@@ -254,118 +244,97 @@ export interface FlushResult {
   errors: string[];
 }
 
-let activeFlush: Promise<FlushResult> | null = null;
-
-async function runFlush(): Promise<FlushResult> {
+export async function flushWorkflowOutbox(ownerId: string): Promise<FlushResult> {
   const result: FlushResult = { synced: 0, failed: 0, conflicts: 0, errors: [] };
-
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
-    result.errors.push("Offline");
-    return result;
-  }
-
-  const items = await getOutboxItems();
-  for (const original of items) {
-    if (original.status === "CONFLICT") continue;
-
-    const item = await markSyncing(original);
-
-    try {
-      const stateResponse = await fetch("/api/workflow", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entityType: item.entityType,
-          entityId: item.entityId,
-          action: "GET_ACTIONS",
-        }),
-      });
-
-      if (stateResponse.status === 401 || stateResponse.status === 403) {
-        await markPending(item, "Sign in again to sync queued actions.");
-        result.errors.push("Authentication required");
-        break;
-      }
-
-      if (stateResponse.status === 404) {
-        await markConflict(item, "The record no longer exists. Remove this queued action.");
-        result.conflicts++;
-        continue;
-      }
-
-      const stateBody = await stateResponse.json().catch(() => null);
-      if (!stateResponse.ok) {
-        await markPending(
-          item,
-          stateBody?.error || `Could not verify current workflow state (${stateResponse.status}).`,
-        );
-        result.failed++;
-        continue;
-      }
-
-      const actions = (stateBody?.actions || stateBody?.data?.actions || []) as AvailableAction[];
-      const stillAllowed = actions.some((action) => action.action === item.action);
-      if (!stillAllowed) {
-        await markConflict(
-          item,
-          "Shipment state changed while offline. Review the current status before retrying.",
-        );
-        result.conflicts++;
-        continue;
-      }
-
-      const actionResponse = await fetch("/api/workflow", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entityType: item.entityType,
-          entityId: item.entityId,
-          action: item.action,
-          metadata: item.metadata,
-          locationId: item.locationId,
-        }),
-      });
-
-      if (actionResponse.ok) {
-        await removeOutboxItem(item.id);
-        result.synced++;
-        continue;
-      }
-
-      const actionBody = await actionResponse.json().catch(() => null);
-      if (actionResponse.status >= 500) {
-        await markPending(item, actionBody?.error || "Server error while syncing.");
-        result.failed++;
-        continue;
-      }
-
-      await markConflict(
-        item,
-        actionBody?.error || `Server rejected the queued action (${actionResponse.status}).`,
-      );
-      result.conflicts++;
-    } catch (error) {
-      await markPending(
-        item,
-        error instanceof Error ? error.message : "Network error while syncing.",
-      );
-      result.failed++;
-      break;
-    }
-  }
-
-  notifyOutboxChanged();
-  if (result.synced > 0 && typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(OUTBOX_SYNCED_EVENT, { detail: result }));
-  }
-  return result;
-}
-
-export function flushWorkflowOutbox(): Promise<FlushResult> {
-  if (!activeFlush) {
-    activeFlush = runFlush().finally(() => {
-      activeFlush = null;
+  if (!ownerId || !navigator.onLine) return result;
+  const blocked = new Set<string>();
+  for (const row of await getOutboxItems(ownerId)) {
+    const key = row.entityType + ":" + row.entityId;
+    if (blocked.has(key)) continue;
+    const item = await change(ownerId, row.id, (current) => {
+      if (
+        current.status === "CONFLICT" ||
+        (current.status === "SYNCING" && Date.now() - current.updatedAt < STALE_SYNCING_MS)
+      )
+        return;
+      return {
+        ...current,
+        status: "SYNCING",
+        updatedAt: Date.now(),
+        attempts: current.attempts + 1,
+      };
     });
+    if (!item) {
+      blocked.add(key);
+      continue;
+    }
+    let status: OutboxStatus | null = "PENDING";
+    let message = "Connection interrupted. Will retry.";
+    let pause = false;
+    try {
+      if (!canQueue(item)) {
+        status = "CONFLICT";
+        message = "Review this action online.";
+      } else {
+        const response = await fetch("/api/workflow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(30000),
+          redirect: "error",
+          body: JSON.stringify({
+            ownerId,
+            requestId: item.id,
+            entityType: item.entityType,
+            entityId: item.entityId,
+            action: item.action,
+            metadata: item.metadata,
+            locationId: item.locationId,
+          }),
+        });
+        const body = await response.json().catch(() => null);
+        if (response.ok && body?.success === true && body?.data?.auditLogId === item.id)
+          status = null;
+        else if (response.status === 401) {
+          message = "Sign in again to sync.";
+          pause = true;
+        } else if (
+          response.status === 429 ||
+          response.status === 408 ||
+          response.status >= 500 ||
+          response.ok
+        ) {
+          message = "Waiting for server confirmation.";
+          pause = true;
+        } else {
+          status = "CONFLICT";
+          message =
+            response.status === 403
+              ? "Access denied. Check your account and permissions."
+              : typeof body?.error === "string"
+                ? body.error
+                : "Record changed. Review before retrying.";
+        }
+      }
+    } catch {
+      pause = true;
+    }
+    const saved = await change(ownerId, item.id, (current) => {
+      if (current.status !== "SYNCING" || current.attempts !== item.attempts) return;
+      return status === null
+        ? null
+        : { ...current, status, lastError: message, updatedAt: Date.now() };
+    });
+    if (saved === undefined) break;
+    if (status === null) result.synced++;
+    else {
+      blocked.add(key);
+      result.errors.push(message);
+      if (status === "CONFLICT") result.conflicts++;
+      else result.failed++;
+    }
+    if (pause) break;
   }
-  return activeFlush;
+  if (result.synced) channel?.postMessage(OUTBOX_SYNCED_EVENT);
+  if (result.synced) window.dispatchEvent(new CustomEvent(OUTBOX_SYNCED_EVENT, { detail: result }));
+  return result;
 }

@@ -80,18 +80,20 @@ public class ProfileController {
     public ResponseEntity<?> sendOtp(Authentication authentication) {
         AuthenticatedUser user = principal(authentication); if (user == null) return unauthorized();
         String code = String.valueOf(100000 + random.nextInt(900000));
-        jdbc.update("update users set otp_code=:code, otp_expires_at=:expiresAt, otp_type='PIN_CHANGE', otp_attempts=0, updated_at=now() where id=:id::uuid", new MapSqlParameterSource("id", user.userId()).addValue("code", code).addValue("expiresAt", OffsetDateTime.now().plusMinutes(10)));
+        int issued=jdbc.update("update users set otp_code=:code, otp_expires_at=:expiresAt, otp_type='PIN_CHANGE', otp_attempts=0, updated_at=now() where id=:id::uuid and (otp_type is distinct from 'PIN_CHANGE' or otp_expires_at is null or otp_expires_at <= now()+interval '9 minutes')", new MapSqlParameterSource("id", user.userId()).addValue("code", code).addValue("expiresAt", OffsetDateTime.now().plusMinutes(10)));
+        if (issued==0) return ResponseEntity.status(429).body(Map.of("success",false,"error","Wait one minute before requesting another code."));
         email.sendOtp(user.email(), code, "change your signature PIN");
         return ok(Map.of("message", "Verification code sent"));
     }
 
     @PostMapping("/otp/verify")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> verifyOtp(@RequestBody Map<String,Object> body, Authentication authentication) {
         AuthenticatedUser user = principal(authentication); if (user == null) return unauthorized();
         String code=text(body.get("code")), pin=text(body.get("pin"));
         if (code == null || pin == null) return bad("Code and pin are required");
         if (!pin.matches("^\\d{4}$")) return bad("PIN must be 4 digits");
-        List<Map<String,Object>> rows = jdbc.queryForList("select otp_code as \"otpCode\", otp_expires_at as \"otpExpiresAt\", otp_type as \"otpType\", otp_attempts as \"otpAttempts\" from users where id=:id::uuid and otp_expires_at > now()", new MapSqlParameterSource("id", user.userId()));
+        List<Map<String,Object>> rows = jdbc.queryForList("select otp_code as \"otpCode\", otp_expires_at as \"otpExpiresAt\", otp_type as \"otpType\", otp_attempts as \"otpAttempts\" from users where id=:id::uuid and otp_expires_at > clock_timestamp() for update", new MapSqlParameterSource("id", user.userId()));
         if (rows.isEmpty() || rows.get(0).get("otpCode") == null || !"PIN_CHANGE".equals(rows.get(0).get("otpType"))) return bad("No verification code requested");
         Map<String,Object> record=rows.get(0); int attempts=((Number)record.get("otpAttempts")).intValue();
         if (attempts >= 5) return ResponseEntity.status(429).body(Map.of("success",false,"error","Too many failed attempts. Request a new code."));

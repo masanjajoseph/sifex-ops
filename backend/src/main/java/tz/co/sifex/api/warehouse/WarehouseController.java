@@ -50,15 +50,8 @@ public class WarehouseController {
         String code = s(body.get("code")); String name = s(body.get("name"));
         if (code == null || name == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "code and name are required"));
         String stationId = s(body.get("stationId"));
-        if (stationId == null) {
-            List<Map<String, Object>> first = jdbc.queryForList("select station_id::text as station_id from warehouse_zones where deleted_at is null limit 1", new MapSqlParameterSource());
-            if (!first.isEmpty()) stationId = String.valueOf(first.get(0).get("station_id"));
-        }
-        if (stationId == null) {
-            List<Map<String, Object>> st = jdbc.queryForList("select id::text as id from stations where deleted_at is null limit 1", new MapSqlParameterSource());
-            if (!st.isEmpty()) stationId = String.valueOf(st.get(0).get("id"));
-        }
-        if (stationId == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Unable to resolve a station for this user"));
+        if (stationId == null || jdbc.queryForList("select id from stations where id=:station::uuid and is_active and deleted_at is null",new MapSqlParameterSource("station",stationId)).isEmpty())
+            return ResponseEntity.badRequest().body(Map.of("error","Choose an active station."));
         String id = UUID.randomUUID().toString();
         jdbc.update("""
                 insert into warehouse_zones (id, station_id, code, name, type, capacity, is_active, created_at, updated_at)
@@ -89,6 +82,8 @@ public class WarehouseController {
         String zoneId = s(body.get("zoneId")); String code = s(body.get("code"));
         if (zoneId == null || code == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "zoneId and code are required"));
         String id = UUID.randomUUID().toString();
+        double limit = d(body.get("maxWeight"),0);
+        if (!Double.isFinite(limit) || limit < 0) return ResponseEntity.badRequest().body(Map.of("error","Enter a valid shelf weight limit."));
         String barcode = s(body.get("barcode"));
         if (barcode == null) barcode = code + "-" + System.currentTimeMillis();
         jdbc.update("""
@@ -133,6 +128,7 @@ public class WarehouseController {
     }
 
     @PostMapping("/inventory")
+    @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> createInventory(@RequestBody Map<String, Object> body, Authentication authentication) {
         AuthenticatedUser user = user(authentication);
         if (user == null) return unauthorized();
@@ -140,10 +136,18 @@ public class WarehouseController {
         String stationId = s(body.get("stationId"));
         String operation = s(body.get("operation"));
         if (stationId == null || operation == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "stationId and operation are required"));
+        String house = s(body.get("houseAWBId"));
+        if (house != null) {
+            var p = new MapSqlParameterSource("house",house);
+            if (jdbc.queryForList("select id from house_awbs where id=:house::uuid and deleted_at is null for update",p).isEmpty())
+                return ResponseEntity.badRequest().body(Map.of("error","House AWB not found."));
+            if ("receive".equals(operation) && !jdbc.queryForList("select id from warehouse_inventory where house_awb_id=:house::uuid and deleted_at is null",p).isEmpty())
+                return ResponseEntity.status(409).body(Map.of("error","This House AWB is already in inventory."));
+        }
         String status;
         switch (operation) {
             case "receive" -> status = "RECEIVED";
-            case "store" -> status = "STORED";
+            case "store" -> { return ResponseEntity.badRequest().body(Map.of("error","Assign the shipment through the warehouse shelf workflow.")); }
             case "pick" -> status = "PICKED";
             case "dispatch" -> status = "DISPATCHED";
             default -> { return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Unknown operation: " + operation)); }

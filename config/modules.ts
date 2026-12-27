@@ -139,7 +139,7 @@ export const SYSTEM_MODULES: ModuleDefinition[] = [
   {
     id: "finance", name: "Staff Payments", description: "Review, sign and record staff payouts",
     icon: "Receipt", path: "/workspace/finance", color: "bg-teal-500", category: ModuleCategory.FINANCE,
-    requiredPermissions: ["finance.review","finance.authorize","finance.sign","finance.pay"],
+    requiredPermissions: ["finance.review","finance.authorize","finance.sign","finance.pay","finance.payroll","finance.monthly"],
     mobileVisible: true, sidebarConfig: { order: 6, group: "Finance" },
   },
   {
@@ -150,7 +150,7 @@ export const SYSTEM_MODULES: ModuleDefinition[] = [
     path: "/workspace/hr",
     color: "bg-pink-500",
     category: ModuleCategory.MANAGEMENT,
-    requiredPermissions: ["hr.view", "hr.leave", "hr.supervise"],
+    requiredPermissions: ["hr.view", "hr.leave", "hr.supervise", "hr.records"],
     mobileVisible: true,
     sidebarConfig: {
       order: 7,

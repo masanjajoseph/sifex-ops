@@ -99,6 +99,25 @@ values(?,?,?,'PARTIAL_PAID',100,30,70,'TZS',now())
     }
 
     @Test
+    void lostResponseDoesNotRepeatTransition() {
+        fixture(() -> {
+            UUID task = UUID.randomUUID(), key = UUID.randomUUID();
+            db.update("insert into delivery_tasks(id,task_number,house_awb_id,created_by_id,status,updated_at) values(?,?,?,?,'STARTED',now())",
+                    task,task.toString(),house,driver);
+            var service = new tz.co.sifex.api.workflow.WorkflowService(store.db);
+            var actor = new AuthenticatedUser(driver.toString(),"test@example.test",List.of(),List.of("delivery.update"),null,null,null);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                var result = service.execute("DeliveryTask", task.toString(), "ARRIVE_AT_DESTINATION", actor, Map.of(), key);
+                assertEquals("ARRIVED",result.get("newStatus"));
+                assertEquals(key.toString(),result.get("auditLogId"));
+                assertEquals(attempt == 1,Boolean.TRUE.equals(result.get("replayed")));
+            }
+            assertThrows(IllegalArgumentException.class, () -> service.execute("DeliveryTask", task.toString(), "START_DELIVERY", actor, Map.of(), key));
+            assertEquals(1,db.queryForObject("select count(*) from audit_logs where entity_id=?",Integer.class,task));
+        });
+    }
+
+    @Test
     void onlyAssignedPartiesSeeTheirOwnPinInSequence() {
         fixture(
                 () -> {
@@ -116,6 +135,16 @@ values(?,?,?,'PARTIAL_PAID',100,30,70,'TZS',now())
                             house,
                             rider,
                             driver);
+                    var workflow=new tz.co.sifex.api.workflow.WorkflowService(store.db);
+                    var manager=new AuthenticatedUser(driver.toString(),"test@example.test",List.of("ADMIN"),List.of(),null,null,null);
+                    var auth=new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(manager,null,List.of());
+                    var tasks=new tz.co.sifex.api.delivery.DeliveryTaskController(store.db,workflow);
+                    for (String status:List.of("DELIVERED","COMPLETED")){
+                        assertEquals(403,tasks.patch(task.toString(),Map.of("status",status),auth).getStatusCode().value());
+                    }
+                    assertThrows(SecurityException.class,()->workflow.execute("DeliveryTask",task.toString(),"CONFIRM_DELIVERY",manager,Map.of()));
+                    assertThrows(SecurityException.class,()->workflow.execute("BillingRecord",house.toString(),"RECEIVE_PAYMENT",manager,Map.of()));
+                    assertEquals("ARRIVED",db.queryForObject("select status from delivery_tasks where id=?",String.class,task));
                     var service = new Handoff(store, null);
                     var issue = new Handoff.Request(house, "issue", null, null);
                     assertEquals(
@@ -189,8 +218,16 @@ values(?,?,?,'PARTIAL_PAID',100,30,70,'TZS',now())
                                     "select id from documents where entity_id=?",
                                     UUID.class,
                                     house);
-                    docs.update(
-                            user, Map.of("action", "sign", "documentId", id, "signature", "test"));
+                    var signer=new AuthenticatedUser(driver.toString(),"test@example.test",List.of(),List.of("documents.update"),null,null,null);
+                    var sign=Map.<String,Object>of("action","sign","documentId",id,"signature","forged","pin","0123");
+                    assertEquals(403,assertThrows(org.springframework.web.server.ResponseStatusException.class,()->docs.update(user,sign)).getStatusCode().value());
+                    assertEquals(400,((ResponseEntity<?>)docs.update(signer,Map.of("action","sign","documentId",id,"signature","forged"))).getStatusCode().value());
+                    assertEquals(403,((ResponseEntity<?>)docs.update(signer,sign)).getStatusCode().value());
+                    db.update("update users set status='ACTIVE',signature_pin=?,signature_image='stored' where id=?",new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(4).encode("0123"),driver);
+                    db.update("insert into staff_mfa(user_id,encrypted_secret) values(?,'test')",driver);
+                    docs.update(signer,sign);
+                    assertEquals("stored",db.queryForObject("select signature from documents where id=?",String.class,id));
+                    assertEquals(driver,db.queryForObject("select signed_by_id from documents where id=?",UUID.class,id));
                     docs.update(
                             user,
                             Map.of(
@@ -311,7 +348,40 @@ join parcels p on p.house_awb_id=h.id where m.created_by_id=? and h.pieces=2 and
 """,
                                     Integer.class,
                                     driver));
+                    verifyWarehouseStorage();
                 });
+    }
+
+    private void verifyWarehouseStorage() {
+        UUID master = db.queryForObject("select id from master_awbs where created_by_id=?",UUID.class,driver);
+        UUID zone = UUID.randomUUID(), shelf = UUID.randomUUID(), request = UUID.randomUUID();
+        db.update("update master_awbs set workflow_status='WAREHOUSE', workflow_stage='WAREHOUSE' where id=?",master);
+        db.update("insert into warehouse_zones(id,station_id,code,name,type,updated_at) select ?,origin_station_id,?,'Test','STORAGE',now() from master_awbs where id=?",zone,zone.toString(),master);
+        db.update("insert into storage_locations(id,zone_id,code,barcode,max_weight,updated_at) values(?,?,'S1',?,0.01,now())",shelf,zone,shelf.toString());
+        var service = new tz.co.sifex.api.workflow.WorkflowService(store.db);
+        var controller = new tz.co.sifex.api.workflow.WorkflowController(service);
+        var staff = new AuthenticatedUser(driver.toString(),"staff@example.invalid",List.of(),List.of("warehouse.view","warehouse.update"),null,null,null);
+        var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(staff,null,List.of());
+        var input = new HashMap<String,Object>();
+        input.put("entityType","MasterAWB");
+        input.put("entityId",master.toString());
+        input.put("action","ASSIGN_SHELF");
+        input.put("requestId",request.toString());
+        assertEquals(400, controller.handle(input,auth).getStatusCode().value());
+        input.put("locationId",shelf.toString());
+        assertEquals(400, controller.handle(input,auth).getStatusCode().value());
+        db.update("update warehouse_zones set station_id=(select destination_station_id from master_awbs where id=?) where id=?", master,zone);
+        assertEquals(400, controller.handle(input,auth).getStatusCode().value());
+        assertEquals("WAREHOUSE",db.queryForObject("select workflow_status from master_awbs where id=?",String.class,master));
+        db.update("update storage_locations set max_weight=100 where id=?",shelf);
+        assertEquals(200,controller.handle(input,auth).getStatusCode().value());
+        assertEquals(200,controller.handle(input,auth).getStatusCode().value());
+        assertEquals(1, db.queryForObject("""
+                select count(*) from warehouse_inventory i join house_awbs h on i.house_awb_id=h.id
+                where i.master_awb_id=? and i.storage_location_id=? and i.status='RACKED' and h.workflow_status='STORED'
+                and i.quantity=h.pieces and i.weight=h.weight and i.volume=h.volume
+                """,Integer.class,master,shelf));
+        assertEquals(shelf.toString(),db.queryForObject("select metadata->'metadata'->>'locationId' from audit_logs where id=?",String.class,request));
     }
 
     @Test

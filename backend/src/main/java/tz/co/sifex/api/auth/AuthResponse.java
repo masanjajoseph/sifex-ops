@@ -4,6 +4,7 @@ import java.util.List;
 
 public record AuthResponse(
         String token,
+        String sessionId,
         String userId,
         String email,
         String firstName,

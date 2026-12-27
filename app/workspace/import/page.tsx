@@ -18,7 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useWorkflowQueueSubscription } from '@/hooks/useRealtimeSubscription';
-import { postWorkflowAction } from '@/lib/pwa/workflow-client';
+import { useWorkflowAction } from '@/lib/pwa/workflow-client';
 import { OUTBOX_SYNCED_EVENT } from '@/lib/pwa/outbox';
 
 interface ImportItem {
@@ -84,6 +84,7 @@ const statusVariant = (s: string) => {
 };
 
 export default function ImportPage() {
+  const postWorkflowAction = useWorkflowAction();
   const router = useRouter();
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [data, setData] = useState<ImportItem[]>([]);

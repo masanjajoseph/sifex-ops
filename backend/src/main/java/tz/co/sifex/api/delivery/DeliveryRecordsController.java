@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import tz.co.sifex.api.audit.AuditService;
 import tz.co.sifex.api.security.AuthenticatedUser;
+import tz.co.sifex.api.security.SigningPin;
 
 import java.util.*;
 
@@ -65,8 +66,84 @@ public class DeliveryRecordsController {
         if(user(authentication)==null)return unauthorized();page=Math.max(1,page);limit=Math.min(100,Math.max(1,limit));StringBuilder where=new StringBuilder(" where 1=1 ");MapSqlParameterSource p=new MapSqlParameterSource().addValue("limit",limit).addValue("offset",(page-1)*limit);if(s(status)!=null){where.append(" and n.status=:status ");p.addValue("status",status);}if(s(houseAWBId)!=null){where.append(" and n.house_awb_id=:hawb::uuid ");p.addValue("hawb",houseAWBId);}Integer total=jdbc.queryForObject("select count(*) from delivery_notes n"+where,p,Integer.class);String select="select n.id::text as id,n.house_awb_id::text as \"houseAWBId\",n.delivery_type as \"deliveryType\",n.status,n.recipient_name as \"recipientName\",n.recipient_phone as \"recipientPhone\",n.recipient_id_type as \"recipientIdType\",n.recipient_id_number as \"recipientIdNumber\",n.relation,n.representative_name as \"representativeName\",n.signature,n.signed_at as \"signedAt\",n.notes,n.created_by_id::text as \"createdById\",n.created_at as \"createdAt\",n.updated_at as \"updatedAt\",jsonb_build_object('houseAWBNumber',h.house_awb_number,'trackingNumber',h.tracking_number,'pieces',h.pieces,'weight',h.weight,'cargoStatus',h.cargo_status::text) as \"houseAWB\",jsonb_build_object('firstName',u.first_name,'lastName',u.last_name) as \"createdBy\" from delivery_notes n join house_awbs h on h.id=n.house_awb_id join users u on u.id=n.created_by_id";List<Map<String,Object>>items=jdbc.queryForList(select+where+" order by n.created_at desc limit :limit offset :offset",p);int t=total==null?0:total;return ResponseEntity.ok(Map.of("success",true,"data",items,"meta",Map.of("page",page,"limit",limit,"total",t,"totalPages",(int)Math.ceil(t/(double)limit))));
     }
 
-    @PostMapping("/api/v2/delivery-notes") @Transactional
-    public ResponseEntity<?> createNote(@RequestBody Map<String,Object> body,Authentication authentication){AuthenticatedUser actor=user(authentication);if(actor==null)return unauthorized();String hawb=s(body.get("houseAWBId")),recipient=s(body.get("recipientName"));if(hawb==null)return bad("houseAWBId is required");if(recipient==null)return bad("recipientName is required");Integer exists=jdbc.queryForObject("select count(*) from house_awbs where id=:id::uuid and deleted_at is null",new MapSqlParameterSource("id",hawb),Integer.class);if(exists==null||exists==0)return ResponseEntity.status(404).body(Map.of("success",false,"error","House AWB not found"));String id=UUID.randomUUID().toString();boolean signed=s(body.get("signature"))!=null;jdbc.update("insert into delivery_notes (id,house_awb_id,delivery_type,status,recipient_name,recipient_phone,recipient_id_type,recipient_id_number,relation,representative_name,signature,signed_at,notes,created_by_id,created_at,updated_at) values (:id::uuid,:hawb::uuid,:type,:status,:recipient,:phone,:idType,:idNumber,:relation,:representative,:signature,case when :signed then now() else null end,:notes,:createdBy::uuid,now(),now())",new MapSqlParameterSource().addValue("id",id).addValue("hawb",hawb).addValue("type",s(body.get("deliveryType"),"DELIVERY")).addValue("status",signed?"SIGNED":"PENDING").addValue("recipient",recipient).addValue("phone",s(body.get("recipientPhone"))).addValue("idType",s(body.get("recipientIdType"))).addValue("idNumber",s(body.get("recipientIdNumber"))).addValue("relation",s(body.get("relation"),"SELF")).addValue("representative",s(body.get("representativeName"))).addValue("signature",s(body.get("signature"))).addValue("signed",signed).addValue("notes",s(body.get("notes"))).addValue("createdBy",actor.userId()));audit.record(actor.userId(),"CREATE","DeliveryNote",id,actor.departmentId(),Map.of("houseAWBId",hawb,"deliveryType",s(body.get("deliveryType"),"DELIVERY"),"signed",signed,"recipientName",recipient));List<Map<String,Object>>created=jdbc.queryForList("select n.id::text as id,n.house_awb_id::text as \"houseAWBId\",n.delivery_type as \"deliveryType\",n.status,n.recipient_name as \"recipientName\",n.recipient_phone as \"recipientPhone\",n.signature,n.signed_at as \"signedAt\",n.notes,n.created_at as \"createdAt\",jsonb_build_object('houseAWBNumber',h.house_awb_number,'trackingNumber',h.tracking_number) as \"houseAWB\",jsonb_build_object('firstName',u.first_name,'lastName',u.last_name) as \"createdBy\" from delivery_notes n join house_awbs h on h.id=n.house_awb_id join users u on u.id=n.created_by_id where n.id=:id::uuid",new MapSqlParameterSource("id",id));return ResponseEntity.status(201).body(Map.of("success",true,"data",created.get(0)));
+    @PostMapping("/api/v2/delivery-notes")
+    @Transactional
+    public ResponseEntity<?> createNote(
+            @RequestBody Map<String, Object> body, Authentication authentication) {
+        AuthenticatedUser actor = user(authentication);
+        if (actor == null) return unauthorized();
+        String hawb = s(body.get("houseAWBId")), recipient = s(body.get("recipientName"));
+        if (hawb == null) return bad("houseAWBId is required");
+        if (recipient == null) return bad("recipientName is required");
+        Integer exists =
+                jdbc.queryForObject(
+                        "select count(*) from house_awbs where id=:id::uuid and deleted_at is null",
+                        new MapSqlParameterSource("id", hawb),
+                        Integer.class);
+        if (exists == null || exists == 0)
+            return ResponseEntity.status(404)
+                    .body(Map.of("success", false, "error", "House AWB not found"));
+        String id = UUID.randomUUID().toString();
+        boolean signed = body.containsKey("pin") || s(body.get("signature")) != null;
+        String image = null;
+        if (signed) {
+            var signature =
+                    SigningPin.verify(jdbc, UUID.fromString(actor.userId()), body.get("pin"));
+            if (signature.denial() != null) return signature.denial();
+            image = signature.image();
+        }
+        jdbc.update(
+                "insert into delivery_notes"
+                    + " (id,house_awb_id,delivery_type,status,recipient_name,recipient_phone,recipient_id_type,recipient_id_number,relation,representative_name,signature,signed_at,notes,created_by_id,created_at,updated_at)"
+                    + " values"
+                    + " (:id::uuid,:hawb::uuid,:type,:status,:recipient,:phone,:idType,:idNumber,:relation,:representative,:signature,case"
+                    + " when :signed then now() else null end,:notes,:createdBy::uuid,now(),now())",
+                new MapSqlParameterSource()
+                        .addValue("id", id)
+                        .addValue("hawb", hawb)
+                        .addValue("type", s(body.get("deliveryType"), "DELIVERY"))
+                        .addValue("status", signed ? "SIGNED" : "PENDING")
+                        .addValue("recipient", recipient)
+                        .addValue("phone", s(body.get("recipientPhone")))
+                        .addValue("idType", s(body.get("recipientIdType")))
+                        .addValue("idNumber", s(body.get("recipientIdNumber")))
+                        .addValue("relation", s(body.get("relation"), "SELF"))
+                        .addValue("representative", s(body.get("representativeName")))
+                        .addValue("signature", image)
+                        .addValue("signed", signed)
+                        .addValue("notes", s(body.get("notes")))
+                        .addValue("createdBy", actor.userId()));
+        audit.record(
+                actor.userId(),
+                "CREATE",
+                "DeliveryNote",
+                id,
+                actor.departmentId(),
+                Map.of(
+                        "houseAWBId",
+                        hawb,
+                        "deliveryType",
+                        s(body.get("deliveryType"), "DELIVERY"),
+                        "signed",
+                        signed,
+                        "recipientName",
+                        recipient));
+        List<Map<String, Object>> created =
+                jdbc.queryForList(
+                        "select n.id::text as id,n.house_awb_id::text as"
+                            + " \"houseAWBId\",n.delivery_type as"
+                            + " \"deliveryType\",n.status,n.recipient_name as"
+                            + " \"recipientName\",n.recipient_phone as"
+                            + " \"recipientPhone\",n.signature,n.signed_at as"
+                            + " \"signedAt\",n.notes,n.created_at as"
+                            + " \"createdAt\",jsonb_build_object('houseAWBNumber',h.house_awb_number,'trackingNumber',h.tracking_number)"
+                            + " as \"houseAWB\",jsonb_build_object('firstName',u.first_name,'lastName',u.last_name)"
+                            + " as \"createdBy\" from delivery_notes n join house_awbs h on"
+                            + " h.id=n.house_awb_id join users u on u.id=n.created_by_id where"
+                            + " n.id=:id::uuid",
+                        new MapSqlParameterSource("id", id));
+        return ResponseEntity.status(201).body(Map.of("success", true, "data", created.get(0)));
     }
+
     private AuthenticatedUser user(Authentication a){return a!=null&&a.getPrincipal() instanceof AuthenticatedUser u?u:null;} private ResponseEntity<?> unauthorized(){return ResponseEntity.status(401).body(Map.of("success",false,"error","Unauthorized"));}private ResponseEntity<?> forbidden(){return ResponseEntity.status(403).body(Map.of("success",false,"error","Forbidden"));}private ResponseEntity<?> bad(String e){return ResponseEntity.badRequest().body(Map.of("success",false,"error",e));}private String s(Object v){if(v==null)return null;String x=String.valueOf(v).trim();return x.isEmpty()?null:x;}private String s(Object v,String d){String x=s(v);return x==null?d:x;}
 }

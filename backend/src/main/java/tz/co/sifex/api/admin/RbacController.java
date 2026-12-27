@@ -59,6 +59,7 @@ public class RbacController {
         }
         String normalizedCode = code.toUpperCase().replaceAll("\\s+", "_");
 
+        if (RolePolicy.reserved(normalizedCode) || !new RolePolicy(jdbc, user).permissions(stringList(body.get("permissionIds")))) return forbidden();
         Integer existing = jdbc.queryForObject("select count(*) from roles where name = :name or code = :code",
                 new MapSqlParameterSource("name", name).addValue("code", normalizedCode), Integer.class);
         if (existing != null && existing > 0) {
@@ -97,6 +98,9 @@ public class RbacController {
         AuthenticatedUser user = principal(authentication);
         if (user == null) return unauthorized();
         if (!user.hasPermission("roles.update")) return forbidden();
+        RolePolicy policy = new RolePolicy(jdbc, user);
+        if (!policy.roles(List.of(id))) return forbidden();
+        if (!policy.permissions(stringList(body.get("permissionIds")))) return forbidden();
 
         List<Map<String, Object>> existing = jdbc.queryForList(
                 "select id::text as id, name, is_system as \"isSystem\" from roles where id = :id::uuid",
@@ -134,6 +138,8 @@ public class RbacController {
         AuthenticatedUser user = principal(authentication);
         if (user == null) return unauthorized();
         if (!user.hasPermission("roles.delete")) return forbidden();
+        RolePolicy policy = new RolePolicy(jdbc, user);
+        if (!policy.roles(List.of(id))) return forbidden();
 
         List<Map<String, Object>> existing = jdbc.queryForList(
                 "select id::text as id, name, code, is_system as \"isSystem\" from roles where id = :id::uuid",

@@ -15,7 +15,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Button } from '@/components/ui/button';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { FilterBar } from '@/components/ui/FilterBar';
-import { postWorkflowAction } from '@/lib/pwa/workflow-client';
+import { useWorkflowAction } from '@/lib/pwa/workflow-client';
 import { OUTBOX_SYNCED_EVENT } from '@/lib/pwa/outbox';
 
 interface MasterAWB {
@@ -206,6 +206,7 @@ function QuickActionBar({
 }
 
 export default function ExportPage() {
+  const postWorkflowAction = useWorkflowAction();
   const { data: staff } = useSession();
   const can = (grant: string) => !!staff?.user && allowed({
     id: staff.user.id, roles: staff.user.roles ?? [], permissions: staff.user.permissions ?? [],

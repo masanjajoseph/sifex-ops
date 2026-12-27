@@ -18,7 +18,8 @@ import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/ui/DataTable';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { useWorkflowQueueSubscription } from '@/hooks/useRealtimeSubscription';
-import { postWorkflowAction } from '@/lib/pwa/workflow-client';
+import { OUTBOX_SYNCED_EVENT } from '@/lib/pwa/outbox';
+import { useWorkflowAction } from '@/lib/pwa/workflow-client';
 
 interface DashboardStats {
   waitingAssignment: number;
@@ -63,6 +64,7 @@ const priorityColor = (p: string) => {
 };
 
 export default function DeliveryPage() {
+  const postWorkflowAction = useWorkflowAction();
   const { data: staff } = useSession();
   const can = (grant: string) => !!staff?.user && allowed({
     id: staff.user.id, roles: staff.user.roles ?? [], permissions: staff.user.permissions ?? [],
@@ -101,6 +103,11 @@ export default function DeliveryPage() {
   }, []);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => {
+    const onSynced = () => { void fetchData(); };
+    window.addEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(OUTBOX_SYNCED_EVENT, onSynced);
+  }, [fetchData]);
 
   // Refresh counters when the operator returns to the tab so stats never look stale.
   useEffect(() => {

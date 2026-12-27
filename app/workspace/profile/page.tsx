@@ -29,6 +29,8 @@ export default function ProfilePage() {
 
   const [sigData, setSigData] = useState<SignatureData | null>(null);
 
+  const [savedEmail, setSavedEmail] = useState<string | null>(null);
+  const [emailPassword, setEmailPassword] = useState('');
   const [profile, setProfile] = useState({ firstName: '', lastName: '', email: '', phone: '' });
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
@@ -76,6 +78,7 @@ export default function ProfilePage() {
       .then(r => (r.ok ? r.json() : null))
       .then(j => {
         if (!j) return;
+        setSavedEmail(j.email || '');
         setProfile({
           firstName: j.firstName || '',
           lastName: j.lastName || '',
@@ -98,6 +101,7 @@ export default function ProfilePage() {
     setTimeout(() => setMsg(null), 4000);
   };
 
+  const changingEmail = profile.email !== (savedEmail ?? session?.user?.email ?? '');
   const handleSaveProfile = async () => {
     setProfileSaving(true);
     setProfileSaved(false);
@@ -107,7 +111,7 @@ export default function ProfilePage() {
       const res = await fetch(`/api/users/${userId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(profile),
+        body: JSON.stringify(changingEmail ? { ...profile, currentPassword: emailPassword } : profile),
       });
       if (res.ok) {
         const updated = await res.json();
@@ -117,6 +121,8 @@ export default function ProfilePage() {
           email: updated.email ?? profile.email,
           phone: updated.phone ?? profile.phone,
         });
+        setSavedEmail(updated.email ?? profile.email);
+        setEmailPassword('');
         setProfileSaved(true);
         showMsg('success', 'Profile updated');
         await updateSession();
@@ -295,6 +301,13 @@ export default function ProfilePage() {
           <div className="space-y-1">
             <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Email</Label>
             <Input value={profile.email} onChange={e => setProfile(p => ({ ...p, email: e.target.value }))} />
+            {changingEmail && (
+              <label className="mt-2 block text-xs font-medium">
+                Confirm your current password to change email
+                <Input type="password" autoComplete="current-password" value={emailPassword}
+                  onChange={e => setEmailPassword(e.target.value)} />
+              </label>
+            )}
           </div>
           <div className="space-y-1">
             <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Phone</Label>

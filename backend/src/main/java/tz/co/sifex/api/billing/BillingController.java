@@ -1,5 +1,6 @@
 package tz.co.sifex.api.billing;
 
+import tz.co.sifex.api.security.SigningPin;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -8,7 +9,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.transaction.annotation.Transactional;
 import tz.co.sifex.api.security.AuthenticatedUser;
 import tz.co.sifex.api.workflow.WorkflowService;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
 import java.util.*;
 
 @RestController
@@ -16,7 +17,6 @@ import java.util.*;
 public class BillingController {
     private final NamedParameterJdbcTemplate jdbc;
     private final WorkflowService workflowService;
-    private final BCryptPasswordEncoder bcrypt = new BCryptPasswordEncoder();
     public BillingController(NamedParameterJdbcTemplate jdbc, WorkflowService workflowService) { this.jdbc = jdbc; this.workflowService = workflowService; }
 
     private Object json(Object value) {
@@ -239,16 +239,20 @@ public class BillingController {
         if (user == null) return unauthorized();
         if (!user.hasPermission("billing.update") && !isAdmin(user)) return forbidden();
 
-        List<Map<String, Object>> rows = jdbc.queryForList("select id::text as id, status::text as status, total_amount, paid_amount, house_awb_id::text as house_awb_id from billing_records where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
+        List<Map<String, Object>> rows = jdbc.queryForList("select id::text as id, status::text as status, total_amount, paid_amount, signed_by_id, house_awb_id::text as house_awb_id from billing_records where id=:id::uuid and deleted_at is null for update", new MapSqlParameterSource("id", UUID.fromString(id)));
         if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Billing record not found"));
         Map<String, Object> existing = rows.get(0);
+
+        if (existing.get("signed_by_id") != null || d(existing.get("paid_amount"),0)>0 ||
+                List.of("PAID","PARTIAL_PAID","CREDITED","REFUNDED").contains(existing.get("status")))
+            return ResponseEntity.status(409).body(Map.of("success",false,"error","Signed or settled invoices cannot be edited."));
+        if (body.get("status")!=null && !List.of("NOT_BILLED","DRAFT","INVOICED","UNPAID","WAITING_PAYMENT").contains(body.get("status")))
+            return ResponseEntity.badRequest().body(Map.of("success",false,"error","Use the payment endpoint to settle an invoice."));
 
         if (body.get("status") != null) {
             String status = String.valueOf(body.get("status"));
             if ("INVOICED".equals(status)) {
                 jdbc.update("update billing_records set status=cast('INVOICED' as \"BillingStatus\"), invoiced_at=now(), updated_at=now() where id=:id::uuid", new MapSqlParameterSource("id", UUID.fromString(id)));
-            } else if ("PAID".equals(status)) {
-                return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Use payment endpoint (/api/v2/billing/{id}/pay) to mark as PAID."));
             } else {
                 jdbc.update("update billing_records set status=cast(:status as \"BillingStatus\"), updated_at=now() where id=:id::uuid", new MapSqlParameterSource().addValue("id", id).addValue("status", status));
             }
@@ -289,18 +293,8 @@ public class BillingController {
         if (user == null) return unauthorized();
         if (!user.hasPermission("billing.payment") && !isAdmin(user)) return forbidden();
 
-        String pin = s(body.get("pin"));
-        if (pin == null || !pin.matches("[0-9]{4,10}")) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Signature PIN is required"));
-        }
-        var users = jdbc.queryForList("select signature_pin from users where id=:uid::uuid and deleted_at is null",
-                new MapSqlParameterSource("uid", user.userId()));
-        if (users.isEmpty() || users.getFirst().get("signature_pin") == null) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "Set your signature PIN in Profile first"));
-        }
-        if (!bcrypt.matches(pin, users.getFirst().get("signature_pin").toString())) {
-            return ResponseEntity.status(403).body(Map.of("success", false, "error", "Invalid PIN"));
-        }
+        var signature = SigningPin.verify(jdbc,UUID.fromString(user.userId()),body.get("pin"));
+        if (signature.denial()!=null) return signature.denial();
 
         List<Map<String, Object>> rows = jdbc.queryForList("select id::text as id, status::text as status, total_amount, paid_amount, remaining_amount, currency, house_awb_id::text as house_awb_id, master_awb_id::text as master_awb_id, customer_id::text as customer_id, first_payment_at from billing_records where id=:id::uuid and deleted_at is null for update", new MapSqlParameterSource("id", UUID.fromString(id)));
         if (rows.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Billing record not found"));
@@ -374,7 +368,7 @@ public class BillingController {
         if ("PAID".equals(newStatus) && masterAWBId != null) {
             List<Map<String, Object>> mawb = jdbc.queryForList("select workflow_status from master_awbs where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", masterAWBId));
             if (!mawb.isEmpty() && "WAITING_PAYMENT".equals(String.valueOf(mawb.get(0).get("workflow_status")))) {
-                workflowService.execute("MasterAWB", masterAWBId, "RECEIVE_PAYMENT", user, Map.of("billingRecordId", id, "paymentMethod", method.toUpperCase()));
+                workflowService.recordPayment(masterAWBId,id,method.toUpperCase(Locale.ROOT),user);
             }
         }
 
@@ -389,36 +383,26 @@ public class BillingController {
     }
 
     @PostMapping("/{id}/sign")
+    @Transactional
     public ResponseEntity<?> sign(@PathVariable String id, @RequestBody Map<String, Object> body, Authentication authentication) {
         if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser user)) {
             return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
         }
-        String pin = body.get("pin") == null ? null : String.valueOf(body.get("pin"));
-        if (pin == null || pin.isBlank()) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "PIN is required"));
+        if (!user.hasPermission("billing.payment")) return forbidden();
+        var signature = SigningPin.verify(jdbc,UUID.fromString(user.userId()),body.get("pin"));
+        if (signature.denial()!=null) return signature.denial();
 
-        List<Map<String, Object>> users = jdbc.queryForList("""
-                select u.id::text as id, u.signature_pin, u.signature_image, u.first_name, u.last_name, p.name as position_name
-                from users u left join positions p on p.id = u.position_id
-                where u.id = :id::uuid
-                """, new MapSqlParameterSource("id", UUID.fromString(user.userId())));
-        if (users.isEmpty() || users.get(0).get("signature_pin") == null) {
-            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "No signature PIN configured"));
-        }
-        Map<String, Object> u = users.get(0);
-        if (!bcrypt.matches(pin, String.valueOf(u.get("signature_pin")))) {
-            return ResponseEntity.status(403).body(Map.of("success", false, "error", "Invalid PIN"));
-        }
-
-        List<Map<String, Object>> bills = jdbc.queryForList("select id::text as id, signed_by_id::text as signed_by_id from billing_records where id=:id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
+        List<Map<String, Object>> bills = jdbc.queryForList("select id::text as id, signed_by_id::text as signed_by_id from billing_records where id=:id::uuid and deleted_at is null for update", new MapSqlParameterSource("id", UUID.fromString(id)));
         if (bills.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Billing record not found"));
         if (bills.get(0).get("signed_by_id") != null) return ResponseEntity.status(409).body(Map.of("success", false, "error", "Already signed"));
 
         jdbc.update("update billing_records set signed_by_id=:uid::uuid, signed_at=now(), updated_at=now() where id=:id::uuid", new MapSqlParameterSource().addValue("uid", user.userId()).addValue("id", id));
 
         Map<String, Object> signer = new LinkedHashMap<>();
-        signer.put("name", (String.valueOf(u.get("first_name")) + " " + String.valueOf(u.get("last_name"))).trim());
-        signer.put("title", u.get("position_name") == null ? "" : String.valueOf(u.get("position_name")));
-        signer.put("signatureImage", u.get("signature_image"));
+        signer.put("name", signature.name());
+        signer.put("title", signature.title());
+        signer.put("signatureImage", signature.image());
+        insertAudit(user.userId(),"SIGN","BillingRecord",id,Map.of());
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("signedById", user.userId());
