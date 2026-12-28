@@ -86,8 +86,8 @@ export function ForgotPasswordForm() {
           <div className="flex items-center gap-3 p-4 rounded-lg bg-primary/5 border border-primary/20">
             <MailCheck className="w-5 h-5 text-primary shrink-0" />
             <p className="text-sm text-foreground/80">
-              If an account exists for that email, a password reset link is on its way.
-              The link expires in 1 hour.
+              If the email address is registered, password reset instructions have been sent.
+              For your security, the link expires in 1 hour and can be used only once.
             </p>
           </div>
 

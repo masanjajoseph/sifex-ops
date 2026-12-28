@@ -1,5 +1,5 @@
 import { allowAuthRequest } from "@/lib/auth-request-limit";
-import { after, NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { apiSuccess, apiError, withErrorHandler } from "@/lib/errors";
 import { internalApi } from "@/lib/internal-api";
 
@@ -21,25 +21,29 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
       { status: 429 }
     );
   }
-  after(async () => {
-    try {
-      const { data } = await internalApi("/internal/password/request", { email: address });
-      const token = data?.token;
-      if (!token) return;
+
+  // Always return the same generic message (do not reveal account existence).
+  try {
+    const { data } = await internalApi("/internal/password/request", { email: address });
+    const token = data?.token;
+    if (token) {
       const baseUrl =
         process.env.NEXT_PUBLIC_APP_URL || process.env.AUTH_URL || "http://localhost:3000";
       const resetUrl = `${baseUrl}/reset-password?token=${token}`;
-      await sendEmail({
+      const result = await sendEmail({
         to: address,
         subject: "Reset Your Sifex Password",
         html: passwordResetEmailTemplate({ resetUrl }),
       });
-    } catch {
-      console.error("[auth] Password reset delivery failed");
+      if (!result.success) {
+        console.error("[auth] Password reset email was not sent:", result.error);
+      }
     }
-  });
+  } catch (err) {
+    console.error("[auth] Password reset delivery failed:", err);
+  }
 
   return apiSuccess({
-    message: "If an account exists for that email, a password reset link has been sent.",
+    message: "If the email address is registered, password reset instructions have been sent. For your security, the link expires in 1 hour and can be used only once.",
   });
 });
