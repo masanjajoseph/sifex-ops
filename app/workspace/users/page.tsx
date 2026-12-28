@@ -603,11 +603,17 @@ export default function UsersPage() {
                 </div>
               </div>
 
+              {error && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-600 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-400">
+                  {error}
+                </div>
+              )}
+
               <div className="flex justify-end gap-3 pt-2">
-                <Button variant="outline" onClick={() => setDialogMode(null)}>Cancel</Button>
+                <Button variant="outline" onClick={() => setDialogMode(null)} disabled={saving}>Cancel</Button>
                 <Button onClick={dialogMode === 'create' ? handleCreateUser : handleUpdateUser} disabled={saving}>
                   {saving && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
-                  {dialogMode === 'create' ? 'Send Invitation' : 'Save Changes'}
+                  {saving ? (dialogMode === 'create' ? 'Sending invitation...' : 'Saving...') : (dialogMode === 'create' ? 'Send Invitation' : 'Save Changes')}
                 </Button>
               </div>
             </div>
