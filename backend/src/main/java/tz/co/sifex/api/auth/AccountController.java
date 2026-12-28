@@ -177,10 +177,17 @@ returning id
         return ResponseEntity.ok(Map.of("success", true));
     }
 
+    private boolean isAdmin(AuthenticatedUser user) {
+        return user != null && user.roles() != null
+                && user.roles().stream().anyMatch(r -> "ADMIN".equalsIgnoreCase(r) || "SUPER_ADMIN".equalsIgnoreCase(r));
+    }
+
     @GetMapping("/api/v2/settings/seal")
-    public Map<String, Object> seal() {
-        return db.queryForMap(
-                "select (select image from company_seals where id='payments') as image", Map.of());
+    public ResponseEntity<?> seal(@AuthenticationPrincipal AuthenticatedUser user) {
+        if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
+        if (!isAdmin(user)) return ResponseEntity.status(403).body(Map.of("error", "Forbidden"));
+        return ResponseEntity.ok(db.queryForMap(
+                "select (select image from company_seals where id='payments') as image", Map.of()));
     }
 
     @PutMapping("/api/v2/settings/seal")
@@ -189,6 +196,7 @@ returning id
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal AuthenticatedUser user) {
         if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
+        if (!isAdmin(user)) return ResponseEntity.status(403).body(Map.of("error", "Forbidden"));
         String image = body.get("image");
         boolean localRef = image != null && image.matches(
                 "^/api/files/seals/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.png$");
@@ -206,5 +214,17 @@ returning id
                     + " values(:id,'SET_PAYMENT_STAMP','CompanySeal')",
                 Map.of("id", UUID.fromString(user.userId())));
         return ResponseEntity.ok(Map.of("image", image));
+    }
+
+    @DeleteMapping("/api/v2/settings/seal")
+    @Transactional
+    public ResponseEntity<?> deleteSeal(@AuthenticationPrincipal AuthenticatedUser user) {
+        if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
+        if (!isAdmin(user)) return ResponseEntity.status(403).body(Map.of("error", "Forbidden"));
+        db.update("delete from company_seals where id='payments'", Map.of());
+        db.update(
+                "insert into audit_logs(user_id,action,entity) values(:id,'REMOVE_PAYMENT_STAMP','CompanySeal')",
+                Map.of("id", UUID.fromString(user.userId())));
+        return ResponseEntity.ok(Map.of("success", true));
     }
 }
