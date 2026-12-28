@@ -76,3 +76,19 @@ export async function PUT(req: Request) {
     return Response.json({ error: "Failed to store stamp image on server." }, { status: 500 });
   }
 }
+
+export async function DELETE() {
+  const user = await admin();
+  if (!user) return Response.json({ error: "Forbidden" }, { status: 403 });
+  const { data, status } = await springApiFetch("/api/v2/settings/seal", {
+    method: "DELETE",
+    user,
+  });
+  if (status >= 200 && status < 300) {
+    return Response.json(
+      { ...(data && typeof data === "object" ? data : {}), image: null },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  return Response.json(data ?? { error: "Failed to remove stamp" }, { status });
+}
