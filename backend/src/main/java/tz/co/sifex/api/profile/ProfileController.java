@@ -38,7 +38,15 @@ public class ProfileController {
     public ResponseEntity<?> updateSignature(@RequestBody Map<String,Object> body, Authentication authentication) {
         AuthenticatedUser user = principal(authentication); if (user == null) return unauthorized();
         List<String> sets = new ArrayList<>(); MapSqlParameterSource p = new MapSqlParameterSource("id", user.userId());
-        if (body.containsKey("signatureImage")) { sets.add("signature_image=:signatureImage"); p.addValue("signatureImage", body.get("signatureImage")); }
+        if (body.containsKey("signatureImage")) {
+            Object raw = body.get("signatureImage");
+            String sig = raw == null ? null : String.valueOf(raw).trim();
+            if (sig != null && sig.isEmpty()) sig = null;
+            if (sig != null && !sig.matches("^/api/files/signatures/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.png$")) {
+                return bad("Invalid signature image reference. Upload an image file instead.");
+            }
+            sets.add("signature_image=:signatureImage"); p.addValue("signatureImage", sig);
+        }
         if (body.containsKey("pin")) {
             String pin = text(body.get("pin")); if (pin == null || !pin.matches("^\\d{4}$")) return bad("PIN must be 4 digits");
             String password = jdbc.queryForObject("select password from users where id=:id::uuid", p, String.class);
@@ -59,7 +67,13 @@ public class ProfileController {
     public ResponseEntity<?> avatar(@RequestBody Map<String,Object> body, Authentication authentication) {
         AuthenticatedUser user = principal(authentication); if (user == null) return unauthorized();
         if (!body.containsKey("avatar")) return bad("avatar field is required");
-        jdbc.update("update users set avatar=:avatar, updated_at=now() where id=:id::uuid", new MapSqlParameterSource("id", user.userId()).addValue("avatar", body.get("avatar")));
+        Object raw = body.get("avatar");
+        String avatar = raw == null ? null : String.valueOf(raw).trim();
+        if (avatar != null && avatar.isEmpty()) avatar = null;
+        if (avatar != null && !avatar.matches("^/api/files/avatars/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(png|jpg|jpeg|webp)$")) {
+            return bad("Invalid avatar image reference. Upload an image file instead.");
+        }
+        jdbc.update("update users set avatar=:avatar, updated_at=now() where id=:id::uuid", new MapSqlParameterSource("id", user.userId()).addValue("avatar", avatar));
         return ok(Map.of("message", "Avatar updated"));
     }
 

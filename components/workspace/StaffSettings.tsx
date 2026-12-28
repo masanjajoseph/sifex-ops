@@ -275,7 +275,7 @@ export function PaymentSeal() {
   useEffect(() => {
     fetch('/api/settings/seal')
       .then((r) => r.json())
-      .then((d) => setImage(d.image))
+      .then((d) => setImage(d.image || ''))
       .catch(() => setMsg('Unable to load stamp.'));
   }, []);
   return (
@@ -283,17 +283,20 @@ export function PaymentSeal() {
       className={box}
       onSubmit={async (e) => {
         e.preventDefault();
+        const formEl = e.currentTarget;
         setBusy(true);
         try {
           const r = await fetch('/api/settings/seal', {
             method: 'PUT',
-            body: new FormData(e.currentTarget),
+            body: new FormData(formEl),
           });
-          if (!r.ok) throw Error();
-          setImage((await r.json()).image);
+          const d = await r.json().catch(() => null);
+          if (!r.ok || !d?.image) throw Error(d?.error || '');
+          setImage(d.image);
+          formEl.reset();
           setMsg('Stamp saved. Signed vouchers retain their original stamp.');
-        } catch {
-          setMsg('Upload a PNG, JPEG or WebP under 1 MB.');
+        } catch (err) {
+          setMsg(err instanceof Error && err.message ? err.message : 'Upload a PNG, JPEG or WebP under 10 MB (1 MB after compression).');
         } finally {
           setBusy(false);
         }

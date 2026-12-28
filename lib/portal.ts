@@ -1,5 +1,6 @@
 import { getTokenFromCookie } from "./customer-auth";
 import { internalApi } from "./internal-api";
+import { signLocalFileRefsDeep } from "./local-storage";
 
 type Resource =
   | "metrics"
@@ -28,5 +29,5 @@ export async function portal(req: Request, resource: Resource, id?: string) {
       body,
     }
   );
-  return Response.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
+  return Response.json(signLocalFileRefsDeep(data), { status, headers: { "Cache-Control": "private, no-store" } });
 }

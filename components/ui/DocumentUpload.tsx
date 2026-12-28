@@ -1,32 +1,13 @@
 'use client';
 
 import { useState, useRef } from 'react';
-import { Upload, X, FileText, Loader2, FileWarning } from 'lucide-react';
+import { X, FileText, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-
-const ALLOWED_TYPES = [
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'text/csv',
-  'text/plain',
-];
-
-const EXT_MAP: Record<string, string> = {
-  pdf: 'PDF',
-  doc: 'DOC',
-  docx: 'DOCX',
-  xls: 'XLS',
-  xlsx: 'XLSX',
-  csv: 'CSV',
-  txt: 'TXT',
-};
+import { uploadFileToServer } from '@/lib/upload-client';
 
 interface DocumentUploadProps {
   value: string;
-  onChange: (url: string) => void;
+  onChange: (url: string) => void | Promise<void>;
   onRemove?: () => void;
   folder?: string;
   accept?: string;
@@ -54,7 +35,7 @@ export function DocumentUpload({
   const [localName, setLocalName] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const displayName = fileName || localName || value.split('/').pop() || 'document';
+  const displayName = fileName || localName || value.split('/').pop()?.split('?')[0] || 'document';
 
   const ext = displayName.split('.').pop()?.toUpperCase() || 'FILE';
 
@@ -66,40 +47,19 @@ export function DocumentUpload({
 
     if (file.size > maxSizeMB * 1024 * 1024) {
       setError(`File must be under ${maxSizeMB}MB`);
+      if (inputRef.current) inputRef.current.value = '';
       return;
     }
 
     setUploading(true);
     try {
-      const authRes = await fetch('/api/upload/auth');
-      const auth = await authRes.json();
-      if (!auth.success) throw new Error('Failed to get upload auth');
-
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('publicKey', auth.data.publicKey);
-      formData.append('signature', auth.data.signature);
-      formData.append('expire', String(auth.data.expire));
-      formData.append('token', auth.data.token);
-      formData.append('folder', `/${folder}`);
-      formData.append('useUniqueFileName', 'true');
-
-      const uploadRes = await fetch('https://upload.imagekit.io/api/v1/files/upload', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!uploadRes.ok) {
-        const errData = await uploadRes.json();
-        throw new Error(errData.message || 'Upload failed');
-      }
-
-      const uploadData = await uploadRes.json();
-      onChange(uploadData.url);
+      const url = await uploadFileToServer(file, folder || 'documents', 'document');
+      await onChange(url);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
       setUploading(false);
+      if (inputRef.current) inputRef.current.value = '';
     }
   };
 
@@ -112,13 +72,14 @@ export function DocumentUpload({
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-gray-900 dark:text-white">{displayName}</p>
-            <p className="text-xs text-gray-400">Uploaded to ImageKit</p>
+            <p className="text-xs text-gray-400">Stored securely on server</p>
           </div>
           {!disabled && (
             <button
               type="button"
               onClick={() => { onChange(''); setLocalName(''); onRemove?.(); }}
               className="rounded-full p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-600 dark:hover:bg-gray-700"
+              aria-label="Remove document"
             >
               <X className="h-4 w-4" />
             </button>
@@ -128,7 +89,7 @@ export function DocumentUpload({
         <label className={cn(
           'flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-gray-50 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:bg-gray-800/50 dark:hover:bg-gray-800',
           'h-32',
-          disabled && 'cursor-not-allowed opacity-50',
+          (disabled || uploading) && 'cursor-not-allowed opacity-50',
         )}>
           {uploading ? (
             <div className="flex flex-col items-center gap-2">
