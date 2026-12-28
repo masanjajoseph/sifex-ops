@@ -16,7 +16,7 @@ export async function proxy(req: NextRequest) {
   const api = path.startsWith("/api/");
   if (
     api &&
-    (/^\/api\/(auth|signout|customer|public|v2|health|jobs)(\/|$)/.test(path) ||
+    (/^\/api\/(auth|signout|customer|public|v2|health|jobs|files)(\/|$)/.test(path) ||
       path === "/api/users/accept-invite" ||
       path.startsWith("/api/payments/evpay/") ||
       (path === "/api/tracking" && req.method === "GET"))

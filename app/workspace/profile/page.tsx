@@ -327,16 +327,18 @@ export default function ProfilePage() {
           <ImageUpload
             value={user?.image || ''}
             onChange={async (url) => {
-              await fetch('/api/user/avatar', {
+              const res = await fetch('/api/user/avatar', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ avatar: url }),
+                body: JSON.stringify({ avatar: url || null }),
               });
+              const j = await res.json().catch(() => null);
+              if (!res.ok || !j?.success) throw new Error(j?.error || 'Failed to save profile picture');
               await updateSession();
-              showMsg('success', 'Profile picture updated');
+              showMsg('success', url ? 'Profile picture updated' : 'Profile picture removed');
             }}
             aspectRatio="square"
-            maxSizeMB={5}
+            maxSizeMB={10}
             folder="avatars"
             placeholder="Upload Photo"
           />
@@ -355,13 +357,19 @@ export default function ProfilePage() {
               const res = await fetch('/api/user/signature', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ signatureImage: url }),
+                body: JSON.stringify({ signatureImage: url || null }),
               });
-              const j = await res.json();
-              if (j.success) { setSigData(prev => prev ? { ...prev, signatureImage: url } : null); showMsg('success', 'Signature saved'); }
-              else showMsg('error', j.error || 'Failed to save signature');
+              const j = await res.json().catch(() => null);
+              if (res.ok && j?.success) {
+                setSigData(prev => prev ? { ...prev, signatureImage: url || null } : prev);
+                showMsg('success', url ? 'Signature saved' : 'Signature removed');
+              } else {
+                const msg = j?.error || 'Failed to save signature';
+                showMsg('error', msg);
+                throw new Error(msg);
+              }
             }}
-            maxSizeMB={1}
+            maxSizeMB={10}
             placeholder="Upload Signature"
           />
         </div>

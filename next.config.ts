@@ -7,6 +7,8 @@ const nextConfig: NextConfig = {
     serverMinification: true,
     serverSourceMaps: false,
     optimizePackageImports: ["lucide-react", "@radix-ui/react-popover"],
+    // proxy.ts matches /api/:path*, so allow large multipart uploads (up to 100MB videos) to buffer fully.
+    proxyClientMaxBodySize: "120mb",
   },
   images: {
     remotePatterns: [

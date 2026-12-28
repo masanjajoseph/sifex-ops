@@ -121,7 +121,7 @@ public class BillingController {
                        case when h.id is null then null else jsonb_build_object('id', h.id::text, 'houseAWBNumber', h.house_awb_number, 'trackingNumber', h.tracking_number, 'chargeableWeight', h.chargeable_weight, 'freightRate', h.freight_rate, 'description', h.description,
                            'shipper', case when s.id is null then null else jsonb_build_object('name', s.name, 'phone', s.phone, 'address', s.address, 'city', s.city, 'email', s.email) end,
                            'masterAWB', case when m.id is null then null else jsonb_build_object('awbNumber', m.awb_number, 'shipmentType', m.shipment_type::text, 'originStation', case when os.id is null then null else jsonb_build_object('name', os.name, 'code', os.code) end) end) end as "houseAWB",
-                       case when u.id is null then null else jsonb_build_object('name', concat(u.first_name,' ',u.last_name), 'title', p.name, 'signatureImage', u.signature_image) end as "signedBy"
+                       case when u.id is null then null else jsonb_build_object('name', concat(u.first_name,' ',u.last_name), 'title', p.name, 'signatureImage', coalesce(b.signed_signature_image, u.signature_image)) end as "signedBy"
                 from billing_records b
                 left join customers c on c.id = b.customer_id
                 left join house_awbs h on h.id = b.house_awb_id
@@ -396,7 +396,7 @@ public class BillingController {
         if (bills.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Billing record not found"));
         if (bills.get(0).get("signed_by_id") != null) return ResponseEntity.status(409).body(Map.of("success", false, "error", "Already signed"));
 
-        jdbc.update("update billing_records set signed_by_id=:uid::uuid, signed_at=now(), updated_at=now() where id=:id::uuid", new MapSqlParameterSource().addValue("uid", user.userId()).addValue("id", id));
+        jdbc.update("update billing_records set signed_by_id=:uid::uuid, signed_at=now(), signed_signature_image=:sigImage, updated_at=now() where id=:id::uuid", new MapSqlParameterSource().addValue("uid", user.userId()).addValue("sigImage", signature.image()).addValue("id", id));
 
         Map<String, Object> signer = new LinkedHashMap<>();
         signer.put("name", signature.name());

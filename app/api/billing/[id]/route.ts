@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { apiError, withErrorHandler } from "@/lib/errors";
 import { hasPermission } from "@/lib/permissions";
+import { signLocalFileRefsDeep } from "@/lib/local-storage";
 import { springApiFetch } from "@/lib/spring-api";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +20,7 @@ export const GET = withErrorHandler(
       method: "GET",
       user: session.user,
     });
-    return NextResponse.json(spring.data, { status: spring.status });
+    return NextResponse.json(signLocalFileRefsDeep(spring.data), { status: spring.status });
   },
 );
 

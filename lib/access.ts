@@ -72,7 +72,7 @@ export function canCall(actor: Actor, path: string, method: string, params: URLS
   // These endpoints use the signed-in user's identity or enforce per-record
   // workflow permissions in the handler.
   if (['user','me','notifications','ably','workflow','search','inbox',
-       'quick-actions'].includes(resource)) return true;
+       'quick-actions','upload'].includes(resource)) return true;
   if (['queues','documents','sla','escalations'].includes(resource))
     return allowed(actor, resource + (read ? '.view' : '.update'));
   if (resource === 'upload') return allowed(actor, 'documents.update','settings.update','customers.update');

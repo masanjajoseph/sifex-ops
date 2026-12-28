@@ -188,11 +188,15 @@ returning id
     public ResponseEntity<?> saveSeal(
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal AuthenticatedUser user) {
+        if (user == null) return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         String image = body.get("image");
-        if (image == null
-                || image.length() > 1500000
-                || !image.startsWith("data:image/png;base64,iVBORw0KGgo"))
-            return ResponseEntity.badRequest().build();
+        boolean localRef = image != null && image.matches(
+                "^/api/files/seals/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.png$");
+        boolean legacyPng = image != null
+                && image.length() <= 1500000
+                && image.startsWith("data:image/png;base64,iVBORw0KGgo");
+        if (!localRef && !legacyPng)
+            return ResponseEntity.badRequest().body(Map.of("error", "Stamp must be a valid PNG image uploaded to server storage."));
         db.update(
                 "insert into company_seals(id,image) values('payments',:image) on conflict(id) do"
                     + " update set image=excluded.image",

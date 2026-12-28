@@ -2053,6 +2053,7 @@ model BillingRecord {
   signedById String? @map("signed_by_id") @db.Uuid
   signedBy   User?   @relation("SignedBillings", fields: [signedById], references: [id])
   signedAt    DateTime? @map("signed_at")
+  signedSignatureImage String? @map("signed_signature_image")
 
   exchangeRate      Float?    @map("exchange_rate")
   exchangeRateDate  DateTime? @map("exchange_rate_date")

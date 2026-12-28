@@ -1,12 +1,13 @@
 'use client';
 
 import { useState, useRef } from 'react';
-import { Upload, X, Video, Loader2, FileWarning } from 'lucide-react';
+import { X, Video, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { uploadFileToServer } from '@/lib/upload-client';
 
 interface VideoUploadProps {
   value: string;
-  onChange: (url: string) => void;
+  onChange: (url: string) => void | Promise<void>;
   onRemove?: () => void;
   folder?: string;
   maxSizeMB?: number;
@@ -34,46 +35,26 @@ export function VideoUpload({
     if (!file) return;
     setError('');
 
-    if (!file.type.startsWith('video/')) {
-      setError('Only video files are allowed');
+    if (file.type && !['video/mp4', 'video/webm'].includes(file.type)) {
+      setError('Only MP4 or WebM videos are allowed');
+      if (inputRef.current) inputRef.current.value = '';
       return;
     }
     if (file.size > maxSizeMB * 1024 * 1024) {
       setError(`File must be under ${maxSizeMB}MB`);
+      if (inputRef.current) inputRef.current.value = '';
       return;
     }
 
     setUploading(true);
     try {
-      const authRes = await fetch('/api/upload/auth');
-      const auth = await authRes.json();
-      if (!auth.success) throw new Error('Failed to get upload auth');
-
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('publicKey', auth.data.publicKey);
-      formData.append('signature', auth.data.signature);
-      formData.append('expire', String(auth.data.expire));
-      formData.append('token', auth.data.token);
-      formData.append('folder', `/${folder}`);
-      formData.append('useUniqueFileName', 'true');
-
-      const uploadRes = await fetch('https://upload.imagekit.io/api/v1/files/upload', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!uploadRes.ok) {
-        const errData = await uploadRes.json();
-        throw new Error(errData.message || 'Upload failed');
-      }
-
-      const uploadData = await uploadRes.json();
-      onChange(uploadData.url);
+      const url = await uploadFileToServer(file, folder || 'videos', 'video');
+      await onChange(url);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
       setUploading(false);
+      if (inputRef.current) inputRef.current.value = '';
     }
   };
 
@@ -87,6 +68,7 @@ export function VideoUpload({
               type="button"
               onClick={() => { onChange(''); onRemove?.(); }}
               className="absolute right-2 top-2 rounded-full bg-black/50 p-1 text-white hover:bg-black/70"
+              aria-label="Remove video"
             >
               <X className="h-4 w-4" />
             </button>
@@ -96,7 +78,7 @@ export function VideoUpload({
         <label className={cn(
           'flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-gray-50 transition-colors hover:bg-gray-100 dark:border-gray-600 dark:bg-gray-800/50 dark:hover:bg-gray-800',
           'h-40',
-          disabled && 'cursor-not-allowed opacity-50',
+          (disabled || uploading) && 'cursor-not-allowed opacity-50',
         )}>
           {uploading ? (
             <div className="flex flex-col items-center gap-2">
@@ -107,10 +89,10 @@ export function VideoUpload({
             <div className="flex flex-col items-center gap-2">
               <Video className="h-8 w-8 text-gray-400" />
               <span className="text-sm font-medium text-gray-500 dark:text-gray-400">{placeholder}</span>
-              <span className="text-xs text-gray-400">Max {maxSizeMB}MB</span>
+              <span className="text-xs text-gray-400">MP4 / WebM &bull; Max {maxSizeMB}MB</span>
             </div>
           )}
-          <input ref={inputRef} type="file" accept="video/*" className="hidden" onChange={handleUpload} disabled={disabled || uploading} />
+          <input ref={inputRef} type="file" accept="video/mp4,video/webm" className="hidden" onChange={handleUpload} disabled={disabled || uploading} />
         </label>
       )}
       {error && <p className="text-xs text-red-500">{error}</p>}
