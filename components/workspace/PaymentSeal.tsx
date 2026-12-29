@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Camera,
   CheckCircle2,
   ImageIcon,
   Loader2,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ImageCropDialog } from '@/components/ui/ImageCropDialog';
 import { cn } from '@/lib/utils';
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
@@ -41,9 +43,12 @@ export function PaymentSeal() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const [cropOpen, setCropOpen] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const objectUrlRef = useRef('');
 
   function setLocalPreview(url: string) {
@@ -95,9 +100,26 @@ export function PaymentSeal() {
       return;
     }
     setError('');
+    setCropFile(file);
+    setCropOpen(true);
+  }
+
+  function applySelectedImage(file: File) {
     setPreviewDims(null);
     setPendingFile(file);
     setLocalPreview(URL.createObjectURL(file));
+    setCropFile(null);
+    setCropOpen(false);
+    setConfirmRemove(false);
+    if (inputRef.current) inputRef.current.value = '';
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
+  }
+
+  function cancelCrop() {
+    setCropOpen(false);
+    setCropFile(null);
+    if (inputRef.current) inputRef.current.value = '';
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
   }
 
   function clearSelection() {
@@ -106,6 +128,7 @@ export function PaymentSeal() {
     setLocalPreview('');
     setConfirmRemove(false);
     if (inputRef.current) inputRef.current.value = '';
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -283,8 +306,34 @@ export function PaymentSeal() {
               PNG, JPG or WebP (no SVG) · Max 10 MB
             </p>
             <p className="mt-0.5 text-[11px] text-gray-400">
-              Automatically resized to max 440 x 440 PNG
+              Crop before saving · Automatically resized to max 440 x 440 PNG
             </p>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!busy) cameraInputRef.current?.click();
+              }}
+              disabled={busy}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-[11px] font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              Take Photo
+            </button>
+            <input
+              ref={cameraInputRef}
+              name="cameraImage"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              capture="environment"
+              aria-label="Take stamp photo with camera"
+              className="sr-only"
+              onChange={(e) => {
+                chooseFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+              disabled={busy}
+            />
             <input
               ref={inputRef}
               name="image"
@@ -424,6 +473,21 @@ export function PaymentSeal() {
           that were already signed.
         </span>
       </p>
+
+      <ImageCropDialog
+        open={cropOpen}
+        file={cropFile}
+        busy={busy}
+        title="Crop company stamp"
+        defaultAspect="1:1"
+        aspectOptions={['1:1', 'free', '4:3']}
+        outputFileName="stamp.png"
+        onCancel={cancelCrop}
+        onCrop={applySelectedImage}
+        onUseOriginal={() => {
+          if (cropFile) applySelectedImage(cropFile);
+        }}
+      />
     </form>
   );
 }
