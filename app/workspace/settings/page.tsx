@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { PaymentSeal } from '@/components/workspace/StaffSettings';
+import { PwaInstallCard } from '@/components/pwa/PwaInstallCard';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -380,6 +381,8 @@ export default function SettingsPage() {
         description="Configure system preferences and operational defaults"
         breadcrumbs={[{ label: 'Workspace', href: '/workspace' }, { label: 'Settings' }]}
       />
+
+      <PwaInstallCard />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <PaymentSeal />
