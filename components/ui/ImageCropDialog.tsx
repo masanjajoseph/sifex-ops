@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Crop, Loader2, RotateCcw, X } from "lucide-react";
+import { Crop, Eraser, Loader2, RotateCcw, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -11,17 +11,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { removeSignatureBackground, TRANSPARENT_CHECKERBOARD } from "@/lib/signature-bg";
 import { cn } from "@/lib/utils";
 
 type Rect = { x: number; y: number; w: number; h: number };
 type DragMode = "move" | "nw" | "ne" | "sw" | "se";
-export type CropAspect = "free" | "2:1" | "1:1" | "4:3" | "16:9";
+export type CropAspect = "free" | "2:1" | "5:2" | "1:1" | "4:3" | "16:9";
 
 const MIN_CROP_SIZE = 32;
 const MAX_CANVAS_EDGE = 1600;
 const ASPECT_VALUES: Record<CropAspect, number | null> = {
   free: null,
   "2:1": 2,
+  "5:2": 2.5,
   "1:1": 1,
   "4:3": 4 / 3,
   "16:9": 16 / 9,
@@ -29,6 +31,7 @@ const ASPECT_VALUES: Record<CropAspect, number | null> = {
 const ASPECT_LABELS: Record<CropAspect, string> = {
   free: "Free",
   "2:1": "2:1",
+  "5:2": "5:2",
   "1:1": "1:1",
   "4:3": "4:3",
   "16:9": "16:9",
@@ -58,23 +61,35 @@ interface ImageCropDialogProps {
   file: File | null;
   busy?: boolean;
   title?: string;
+  description?: string;
   defaultAspect?: CropAspect;
   aspectOptions?: CropAspect[];
   outputFileName?: string;
+  /** Export the cropped image at these exact pixel dimensions. */
+  standardSize?: { width: number; height: number };
+  /** Show background removal controls (transparent PNG output). */
+  removeBackground?: boolean;
+  defaultRemoveBackground?: boolean;
+  standardLabel?: string;
   onCancel: () => void;
   onCrop: (croppedFile: File) => void | Promise<void>;
   onUseOriginal?: () => void | Promise<void>;
 }
 
-/** Interactive image cropper: drag the selection or its corners, then export a PNG/JPEG for upload. */
+/** Interactive image cropper: drag/resize the selection, optionally remove background, export a standard PNG. */
 export function ImageCropDialog({
   open,
   file,
   busy = false,
   title = "Crop image",
+  description = "Drag the box to frame your image, or pull a corner to resize.",
   defaultAspect = "free",
   aspectOptions = ["free", "1:1", "4:3", "16:9"],
   outputFileName = "cropped.png",
+  standardSize,
+  removeBackground = false,
+  defaultRemoveBackground = true,
+  standardLabel,
   onCancel,
   onCrop,
   onUseOriginal,
@@ -84,11 +99,14 @@ export function ImageCropDialog({
   const [natural, setNatural] = useState({ w: 0, h: 0 });
   const [rect, setRect] = useState<Rect | null>(null);
   const [aspect, setAspect] = useState<CropAspect>(defaultAspect);
+  const [bgEnabled, setBgEnabled] = useState(removeBackground && defaultRemoveBackground);
+  const [threshold, setThreshold] = useState(55);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState("");
 
   const imgRef = useRef<HTMLImageElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLCanvasElement>(null);
   const displayRef = useRef({ w: 0, h: 0 });
   const dragRef = useRef<{
     mode: DragMode;
@@ -113,6 +131,7 @@ export function ImageCropDialog({
     setNatural({ w: 0, h: 0 });
     setRect(null);
     setAspect(aspectOptions.includes(defaultAspect) ? defaultAspect : (aspectOptions[0] ?? "free"));
+    setBgEnabled(removeBackground && defaultRemoveBackground);
     setError("");
     return () => URL.revokeObjectURL(url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -234,34 +253,77 @@ export function ImageCropDialog({
     }
   }
 
-  async function handleConfirm() {
+  function sourceRegion(region: Rect) {
+    const sx = clamp(region.x * (natural.w / display.w), 0, natural.w - 1);
+    const sy = clamp(region.y * (natural.h / display.h), 0, natural.h - 1);
+    const sw = clamp(region.w * (natural.w / display.w), 1, natural.w - sx);
+    const sh = clamp(region.h * (natural.h / display.h), 1, natural.h - sy);
+    return { sx, sy, sw, sh };
+  }
+
+  function outputDimensions(sw: number, sh: number) {
+    if (standardSize) return { width: standardSize.width, height: standardSize.height };
+    const downscale = Math.min(1, MAX_CANVAS_EDGE / Math.max(sw, sh));
+    return {
+      width: Math.max(1, Math.round(sw * downscale)),
+      height: Math.max(1, Math.round(sh * downscale)),
+    };
+  }
+
+  function paintRegion(canvas: HTMLCanvasElement, region: Rect): boolean {
     const img = imgRef.current;
-    if (!img || !rect || natural.w === 0 || display.w === 0) return;
+    if (!img || natural.w === 0 || display.w === 0) return false;
+    const { sx, sy, sw, sh } = sourceRegion(region);
+    const { width, height } = outputDimensions(sw, sh);
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: bgEnabled });
+    if (!ctx) return false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, width, height);
+    if (bgEnabled) {
+      const imageData = ctx.getImageData(0, 0, width, height);
+      removeSignatureBackground(imageData, threshold);
+      ctx.putImageData(imageData, 0, 0);
+    }
+    return true;
+  }
+
+  // Live preview of the processed (standard-sized, background-removed) result.
+  useEffect(() => {
+    if (!open || !sourceUrl || !rect || !previewRef.current) return;
+    const timer = setTimeout(() => {
+      const preview = previewRef.current;
+      if (!preview) return;
+      if (!paintRegion(preview, rect)) return;
+      // Preview is shown at reduced size via CSS; keep pixel work light.
+      preview.style.width = "100%";
+      preview.style.height = "auto";
+    }, 140);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, sourceUrl, rect, bgEnabled, threshold, standardSize?.width, standardSize?.height]);
+
+  async function exportRegion(region: Rect) {
+    const canvas = document.createElement("canvas");
+    if (!paintRegion(canvas, region)) throw new Error("Could not process the image");
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (result) => (result ? resolve(result) : reject(new Error("Could not export the image"))),
+        "image/png",
+      );
+    });
+    await onCrop(new File([blob], outputFileName, { type: "image/png" }));
+  }
+
+  async function handleConfirm() {
+    if (!rect) return;
     setProcessing(true);
     setError("");
     try {
-      const scaleX = natural.w / display.w;
-      const scaleY = natural.h / display.h;
-      const sx = clamp(rect.x * scaleX, 0, natural.w - 1);
-      const sy = clamp(rect.y * scaleY, 0, natural.h - 1);
-      const sw = clamp(rect.w * scaleX, 1, natural.w - sx);
-      const sh = clamp(rect.h * scaleY, 1, natural.h - sy);
-      const downscale = Math.min(1, MAX_CANVAS_EDGE / Math.max(sw, sh));
-
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(sw * downscale));
-      canvas.height = Math.max(1, Math.round(sh * downscale));
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("Could not process the image");
-      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-          (result) => (result ? resolve(result) : reject(new Error("Could not crop the image"))),
-          "image/png",
-        );
-      });
-      await onCrop(new File([blob], outputFileName, { type: "image/png" }));
+      await exportRegion(rect);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not crop the image");
     } finally {
@@ -284,9 +346,7 @@ export function ImageCropDialog({
             <Crop className="h-5 w-5" />
             {title}
           </DialogTitle>
-          <DialogDescription id="crop-description">
-            Drag the box to frame your image, or pull a corner to resize.
-          </DialogDescription>
+          <DialogDescription id="crop-description">{description}</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col items-center gap-3">
@@ -296,10 +356,10 @@ export function ImageCropDialog({
               <img
                 ref={imgRef}
                 src={sourceUrl}
-                alt="Signature to crop"
+                alt="Image to crop"
                 onLoad={handleImageLoad}
                 draggable={false}
-                className="block max-h-[55vh] max-w-full select-none"
+                className="block max-h-[45vh] max-w-full select-none"
               />
               {rect && display.w > 0 && (
                 <div
@@ -343,30 +403,34 @@ export function ImageCropDialog({
               )}
             </div>
           ) : (
-            <div className="flex h-48 items-center justify-center text-sm text-gray-500">
+            <div className="flex h-40 items-center justify-center text-sm text-gray-500">
               <Loader2 className="mr-2 h-5 w-5 animate-spin" />
               Loading image...
             </div>
           )}
 
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Shape:</span>
-            {aspectOptions.map((option) => (
-              <button
-                key={option}
-                type="button"
-                disabled={locked}
-                onClick={() => chooseAspect(option)}
-                className={cn(
-                  "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                  aspect === option
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800",
-                )}
-              >
-                {ASPECT_LABELS[option]}
-              </button>
-            ))}
+            {aspectOptions.length > 1 && (
+              <>
+                <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Shape:</span>
+                {aspectOptions.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    disabled={locked}
+                    onClick={() => chooseAspect(option)}
+                    className={cn(
+                      "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
+                      aspect === option
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800",
+                    )}
+                  >
+                    {ASPECT_LABELS[option]}
+                  </button>
+                ))}
+              </>
+            )}
             <button
               type="button"
               disabled={locked}
@@ -377,6 +441,63 @@ export function ImageCropDialog({
               Reset
             </button>
           </div>
+
+          {standardLabel && (
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-gray-500 dark:text-gray-400">
+              <Sparkles className="h-3.5 w-3.5 text-primary" />
+              Standard: {standardLabel}
+            </p>
+          )}
+
+          {removeBackground && (
+            <div className="w-full max-w-md rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/60">
+              <div className="flex items-center justify-between gap-3">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-gray-700 dark:text-gray-200">
+                  <input
+                    type="checkbox"
+                    checked={bgEnabled}
+                    disabled={locked}
+                    onChange={(e) => setBgEnabled(e.target.checked)}
+                    className="rounded border-gray-300"
+                  />
+                  <Eraser className="h-3.5 w-3.5" />
+                  Remove background (transparent PNG)
+                </label>
+                {bgEnabled && (
+                  <span className="text-[11px] text-gray-500">{threshold}</span>
+                )}
+              </div>
+              {bgEnabled && (
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="text-[11px] text-gray-500">Strength</span>
+                  <input
+                    type="range"
+                    min={25}
+                    max={110}
+                    step={5}
+                    value={threshold}
+                    disabled={locked}
+                    onChange={(e) => setThreshold(Number(e.target.value))}
+                    className="h-1.5 flex-1 cursor-pointer accent-primary"
+                    aria-label="Background removal strength"
+                  />
+                </div>
+              )}
+              {bgEnabled && rect && (
+                <div className="mt-2.5 overflow-hidden rounded border border-gray-200 dark:border-gray-700">
+                  <p className="bg-white px-2 py-1 text-[10px] font-medium text-gray-500 dark:bg-gray-900">
+                    Preview (checkerboard = transparent)
+                  </p>
+                  <div
+                    className="flex max-h-32 items-center justify-center overflow-hidden"
+                    style={{ background: TRANSPARENT_CHECKERBOARD }}
+                  >
+                    <canvas ref={previewRef} className="max-h-32 w-auto object-contain" />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {error && <p className="text-xs text-red-500">{error}</p>}
         </div>
 
@@ -386,13 +507,28 @@ export function ImageCropDialog({
             Cancel
           </Button>
           {onUseOriginal && (
-            <Button type="button" variant="ghost" onClick={onUseOriginal} disabled={locked}>
-              Use as-is
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={locked || !rect}
+              onClick={async () => {
+                setProcessing(true);
+                setError("");
+                try {
+                  await exportRegion({ x: 0, y: 0, w: display.w, h: display.h });
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not process the image");
+                } finally {
+                  setProcessing(false);
+                }
+              }}
+            >
+              Use full image
             </Button>
           )}
           <Button type="button" onClick={handleConfirm} disabled={locked || !rect}>
             {locked ? <Loader2 className="h-4 w-4 animate-spin" /> : <Crop className="h-4 w-4" />}
-            {locked ? "Uploading..." : "Crop & Save"}
+            {locked ? "Processing..." : "Crop & Save"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { AVATAR_UPDATED_EVENT, UserAvatar } from "@/components/ui/UserAvatar";
 
 interface SearchResult {
   id: string;
@@ -40,18 +41,29 @@ export function TopNavbar() {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searching, setSearching] = useState(false);
+  // Instant navbar refresh when the user uploads a new profile picture.
+  const [avatarOverride, setAvatarOverride] = useState<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    const onAvatarUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ avatar: string | null }>).detail;
+      setAvatarOverride(detail?.avatar ?? null);
+    };
+    window.addEventListener(AVATAR_UPDATED_EVENT, onAvatarUpdated);
+    return () => window.removeEventListener(AVATAR_UPDATED_EVENT, onAvatarUpdated);
+  }, []);
+
+  useEffect(() => {
+    // Once the session carries the refreshed avatar, rely on it as the source of truth.
+    setAvatarOverride(undefined);
+  }, [session?.user?.image]);
+
+  const avatar = avatarOverride !== undefined ? avatarOverride : (session?.user?.image ?? null);
 
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef<AbortController | null>(null);
   const cacheRef = useRef(new Map<string, SearchResult[]>());
-
-  const initials = session?.user?.name
-    ?.split(" ")
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2) ?? "??";
 
   // Real-time search: debounced, cancellable and cached per query.
   useEffect(() => {
@@ -233,9 +245,7 @@ export function TopNavbar() {
             onClick={() => { setProfileOpen(!profileOpen); setNotifOpen(false); }}
             className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition"
           >
-            <div className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-white text-xs font-semibold">
-              {initials}
-            </div>
+            <UserAvatar name={session?.user?.name} src={avatar} size="xs" />
             <span className="hidden sm:block text-sm font-medium text-gray-700 dark:text-gray-300 max-w-[120px] truncate">
               {session?.user?.name}
             </span>
@@ -244,13 +254,16 @@ export function TopNavbar() {
 
           {profileOpen && (
             <div className="absolute right-0 top-full mt-2 w-56 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl shadow-lg z-50 py-1">
-              <div className="px-3 py-2 border-b border-gray-100 dark:border-gray-800">
-                <p className="text-sm font-medium text-gray-900 dark:text-white truncate">
-                  {session?.user?.name}
-                </p>
-                <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                  {session?.user?.email}
-                </p>
+              <div className="flex items-center gap-2.5 px-3 py-2 border-b border-gray-100 dark:border-gray-800">
+                <UserAvatar name={session?.user?.name} src={avatar} size="md" />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-gray-900 dark:text-white truncate">
+                    {session?.user?.name}
+                  </p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                    {session?.user?.email}
+                  </p>
+                </div>
               </div>
               <Link onClick={()=>setProfileOpen(false)}
                 href="/workspace/profile"

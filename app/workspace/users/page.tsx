@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { DataTable } from '@/components/ui/DataTable';
+import { UserAvatar } from '@/components/ui/UserAvatar';
 import { cn } from '@/lib/utils';
 import { ColumnDef } from '@tanstack/react-table';
 
@@ -19,6 +20,8 @@ interface User {
   firstName: string;
   lastName: string;
   phone?: string;
+  nin?: string | null;
+  avatar?: string | null;
   status: string;
   department?: { id: string; name: string } | null;
   position?: { id: string; name: string } | null;
@@ -93,7 +96,7 @@ export default function UsersPage() {
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [selectedRole, setSelectedRole] = useState<Role | null>(null);
   const [formData, setFormData] = useState({
-    email: '', firstName: '', lastName: '', phone: '', departmentId: '', positionId: '', roleIds: [] as string[],
+    email: '', firstName: '', lastName: '', phone: '', nin: '', departmentId: '', positionId: '', roleIds: [] as string[],
   });
   const [roleFormData, setRoleFormData] = useState({ name: '', code: '', description: '', permissionIds: [] as string[] });
   const [permissionsGrouped, setPermissionsGrouped] = useState<GroupedPermission>({});
@@ -199,9 +202,11 @@ export default function UsersPage() {
       header: 'Name',
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-white text-xs font-semibold">
-            {row.original.firstName?.[0]}{row.original.lastName?.[0]}
-          </div>
+          <UserAvatar
+            name={`${row.original.firstName || ''} ${row.original.lastName || ''}`}
+            src={row.original.avatar}
+            size="sm"
+          />
           <div>
             <p className="text-sm font-medium text-gray-900 dark:text-white">
               {row.original.firstName} {row.original.lastName}
@@ -254,6 +259,15 @@ export default function UsersPage() {
       ),
     },
     {
+      accessorKey: 'nin',
+      header: 'NIN',
+      cell: ({ row }) => (
+        <span className="font-mono text-xs text-gray-600 dark:text-gray-400">
+          {row.original.nin || '—'}
+        </span>
+      ),
+    },
+    {
       accessorKey: 'passwordResetRequired',
       header: 'First Login',
       cell: ({ row }) => (
@@ -299,7 +313,7 @@ export default function UsersPage() {
         throw new Error(data.error || 'Failed to create user');
       }
       setDialogMode(null);
-      setFormData({ email: '', firstName: '', lastName: '', phone: '', departmentId: '', positionId: '', roleIds: [] });
+      setFormData({ email: '', firstName: '', lastName: '', phone: '', nin: '', departmentId: '', positionId: '', roleIds: [] });
       fetchUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create user');
@@ -385,7 +399,7 @@ export default function UsersPage() {
 
   const openCreateDialog = () => {
     setSelectedUser(null);
-    setFormData({ email: '', firstName: '', lastName: '', phone: '', departmentId: '', positionId: '', roleIds: [] });
+    setFormData({ email: '', firstName: '', lastName: '', phone: '', nin: '', departmentId: '', positionId: '', roleIds: [] });
     setError('');
     setDialogMode('create');
   };
@@ -398,6 +412,7 @@ export default function UsersPage() {
       firstName: user.firstName,
       lastName: user.lastName,
       phone: user.phone || '',
+      nin: user.nin || '',
       departmentId: deptId,
       positionId: user.position?.id || '',
       roleIds: user.roles.map((r) => r.id),
@@ -552,6 +567,15 @@ export default function UsersPage() {
               <div>
                 <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Phone</label>
                 <Input value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">NIN (National Identification Number)</label>
+                <Input
+                  value={formData.nin}
+                  maxLength={32}
+                  placeholder="Enter NIN"
+                  onChange={(e) => setFormData({ ...formData, nin: e.target.value })}
+                />
               </div>
               <div>
                 <label className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Department</label>

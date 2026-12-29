@@ -87,7 +87,7 @@ public class UserAdminController {
         Integer total = jdbc.queryForObject("select count(*) from users u" + where, params, Integer.class);
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 select u.id::text as id, u.email, u.username, u.first_name as "firstName", u.last_name as "lastName",
-                       u.phone, u.avatar, u.status::text as status,
+                       u.phone, u.nin, u.avatar, u.status::text as status,
                        u.department_id::text as "departmentId", d.name as "departmentName",
                        u.position_id::text as "positionId", p.name as "positionName",
                        u.branch_id::text as "branchId", b.name as "branchName",
@@ -154,6 +154,11 @@ public class UserAdminController {
             return ResponseEntity.status(409).body(Map.of("error", "A user with this email already exists"));
         }
 
+        String nin = normalizeNin(body.get("nin"));
+        if (nin != null && !nin.matches("[A-Za-z0-9-]{6,32}")) {
+            return ResponseEntity.badRequest().body(Map.of("error", "NIN must be 6-32 letters, digits or hyphens"));
+        }
+
         String id = UUID.randomUUID().toString();
         String tempPassword = generateTemporaryPassword();
         String hashed = passwordEncoder.encode(tempPassword);
@@ -161,13 +166,14 @@ public class UserAdminController {
         OffsetDateTime expiresAt = OffsetDateTime.now().plusHours(48);
 
         jdbc.update("""
-                insert into users (id, email, password, first_name, last_name, phone, status, department_id, position_id, branch_id,
+                insert into users (id, email, password, first_name, last_name, phone, nin, status, department_id, position_id, branch_id,
                   invited_at, invitation_token, invitation_expires_at, password_reset_required, created_at, updated_at)
-                values (:id::uuid, :email, :password, :firstName, :lastName, :phone, cast('INVITED' as "UserStatus"),
+                values (:id::uuid, :email, :password, :firstName, :lastName, :phone, :nin, cast('INVITED' as "UserStatus"),
                   :departmentId::uuid, :positionId::uuid, :branchId::uuid, now(), :token, :expiresAt, true, now(), now())
                 """, new MapSqlParameterSource()
                 .addValue("id", id).addValue("email", email).addValue("password", hashed)
                 .addValue("firstName", firstName).addValue("lastName", lastName).addValue("phone", str(body.get("phone")))
+                .addValue("nin", nin)
                 .addValue("departmentId", str(body.get("departmentId"))).addValue("positionId", str(body.get("positionId")))
                 .addValue("branchId", str(body.get("branchId"))).addValue("token", token).addValue("expiresAt", expiresAt));
 
@@ -239,6 +245,14 @@ public class UserAdminController {
             }
         }
         if (body.containsKey("phone")) { sets.add("phone = :phone"); params.addValue("phone", str(body.get("phone"))); }
+        if (body.containsKey("nin")) {
+            String nin = normalizeNin(body.get("nin"));
+            if (nin != null && !nin.matches("[A-Za-z0-9-]{6,32}")) {
+                return ResponseEntity.badRequest().body(Map.of("error", "NIN must be 6-32 letters, digits or hyphens"));
+            }
+            sets.add("nin = :nin");
+            params.addValue("nin", nin);
+        }
         if (!own) {
             if (body.containsKey("departmentId")) { sets.add("department_id = :departmentId::uuid"); params.addValue("departmentId", str(body.get("departmentId"))); }
             if (body.containsKey("positionId")) { sets.add("position_id = :positionId::uuid"); params.addValue("positionId", str(body.get("positionId"))); }
@@ -378,7 +392,7 @@ public class UserAdminController {
         try { uuid = UUID.fromString(id); } catch (Exception e) { return null; }
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 select u.id::text as id, u.email, u.username, u.first_name as "firstName", u.last_name as "lastName",
-                       u.phone, u.avatar, u.status::text as status,
+                       u.phone, u.nin, u.avatar, u.status::text as status,
                        u.department_id::text as "departmentId", d.name as "departmentName",
                        u.position_id::text as "positionId", p.name as "positionName",
                        u.branch_id::text as "branchId", b.name as "branchName",
@@ -418,6 +432,7 @@ public class UserAdminController {
         out.put("firstName", row.get("firstName"));
         out.put("lastName", row.get("lastName"));
         out.put("phone", row.get("phone"));
+        out.put("nin", row.get("nin"));
         out.put("avatar", row.get("avatar"));
         out.put("status", row.get("status"));
         out.put("departmentId", row.get("departmentId"));
@@ -483,6 +498,10 @@ public class UserAdminController {
 
     private static String text(Object v) { return v == null ? null : String.valueOf(v); }
     private static String str(Object v) { if (v == null) return null; String t = String.valueOf(v).trim(); return t.isEmpty() ? null : t; }
+    private static String normalizeNin(Object v) {
+        String t = str(v);
+        return t == null ? null : t.replaceAll("\\s+", "").toUpperCase(Locale.ROOT);
+    }
     @SuppressWarnings("unchecked")
     private static List<String> stringList(Object v) {
         if (v instanceof Collection<?> c) {
