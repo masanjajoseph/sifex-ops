@@ -5,9 +5,15 @@ import { canCall, canOpen, type Actor } from "@/lib/access";
 
 function redirect(req: NextRequest, path: string) {
   const url = new URL(path, req.url);
-  const host = req.headers.get("host");
-  if (host) url.host = host;
-  if (req.headers.get("x-forwarded-proto") === "https") url.protocol = "https:";
+  const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0].trim();
+  const host = req.headers.get("x-forwarded-host")?.split(",")[0].trim() || req.headers.get("host");
+  if (host) {
+    url.host = host;
+    // Next.js keeps req.url's internal port when host has no port, so strip it
+    // for proxied requests to avoid redirecting users to https://host:3000/...
+    if (forwardedProto === "https" || !host.includes(":")) url.port = "";
+  }
+  if (forwardedProto === "https") url.protocol = "https:";
   return NextResponse.redirect(url);
 }
 
