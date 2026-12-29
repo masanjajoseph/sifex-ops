@@ -3,6 +3,8 @@
 import { useRef, useState } from "react";
 import { Camera, Loader2, Upload, X } from "lucide-react";
 import { ImageCropDialog } from "@/components/ui/ImageCropDialog";
+import { SIGNATURE_STANDARD } from "@/lib/signature-standard";
+import { TRANSPARENT_CHECKERBOARD } from "@/lib/signature-bg";
 import { cn } from "@/lib/utils";
 import { uploadFileToServer } from "@/lib/upload-client";
 
@@ -115,11 +117,14 @@ export function SignatureUpload({
 
       {value ? (
         <div className="space-y-2">
-          <div className="relative overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
+          <div
+            className="relative overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700"
+            style={{ background: TRANSPARENT_CHECKERBOARD }}
+          >
             <img
               src={value}
               alt="Signature"
-              className="h-full w-full bg-white object-contain p-2 dark:bg-gray-950"
+              className="mx-auto aspect-[5/2] w-full object-contain"
             />
             {!disabled && (
               <button
@@ -188,9 +193,11 @@ export function SignatureUpload({
                 <Camera className="mb-1 h-7 w-7 text-gray-400" />
                 <span className="text-sm font-medium text-gray-700 dark:text-gray-200">{placeholder}</span>
                 <span className="text-xs text-gray-400">
-                  Take a photo or choose a file — you can crop it before saving
+                  Crop to the standard {SIGNATURE_STANDARD.width} × {SIGNATURE_STANDARD.height} px (5:2) signing size
                 </span>
-                <span className="text-xs text-gray-400">PNG/JPG/WebP, max {maxSizeMB}MB (stored securely)</span>
+                <span className="text-xs text-gray-400">
+                  Remove paper background automatically · PNG/JPG/WebP, max {maxSizeMB}MB
+                </span>
               </div>
               <div className="flex flex-wrap justify-center gap-2">
                 <button
@@ -223,14 +230,17 @@ export function SignatureUpload({
         file={pendingFile}
         busy={uploading}
         title="Crop your signature"
-        defaultAspect="2:1"
-        aspectOptions={["2:1", "free", "1:1"]}
+        description="Frame only your signature — it is standardised to fit the signing slots on vouchers and documents."
+        defaultAspect={SIGNATURE_STANDARD.aspect}
+        aspectOptions={[SIGNATURE_STANDARD.aspect]}
+        standardSize={SIGNATURE_STANDARD}
+        standardLabel={`${SIGNATURE_STANDARD.width} × ${SIGNATURE_STANDARD.height} px · ${SIGNATURE_STANDARD.aspect}`}
+        removeBackground
+        defaultRemoveBackground
         outputFileName="signature.png"
         onCancel={cancelCrop}
         onCrop={uploadSelected}
-        onUseOriginal={() => {
-          if (pendingFile) return uploadSelected(pendingFile);
-        }}
+        onUseOriginal={() => undefined}
       />
     </div>
   );

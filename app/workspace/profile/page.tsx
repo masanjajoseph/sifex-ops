@@ -15,6 +15,7 @@ import { OtpInput } from '@/components/ui/OtpInput';
 import { PinInput } from '@/components/ui/PinInput';
 import { ImageUpload } from '@/components/ui/ImageUpload';
 import { SignatureUpload } from '@/components/ui/SignatureUpload';
+import { AVATAR_UPDATED_EVENT, UserAvatar } from '@/components/ui/UserAvatar';
 
 interface SignatureData {
   signatureImage: string | null;
@@ -31,7 +32,7 @@ export default function ProfilePage() {
 
   const [savedEmail, setSavedEmail] = useState<string | null>(null);
   const [emailPassword, setEmailPassword] = useState('');
-  const [profile, setProfile] = useState({ firstName: '', lastName: '', email: '', phone: '' });
+  const [profile, setProfile] = useState({ firstName: '', lastName: '', email: '', phone: '', nin: '' });
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
 
@@ -70,6 +71,7 @@ export default function ProfilePage() {
       lastName: p.lastName || parts.slice(1).join(' ') || '',
       email: p.email || session.user.email || '',
       phone: p.phone || '',
+      nin: p.nin || '',
     }));
 
     // …then load the authoritative record (the session token can be stale and
@@ -84,6 +86,7 @@ export default function ProfilePage() {
           lastName: j.lastName || '',
           email: j.email || '',
           phone: j.phone || '',
+          nin: j.nin || '',
         });
       })
       .catch(() => {});
@@ -120,6 +123,7 @@ export default function ProfilePage() {
           lastName: updated.lastName ?? profile.lastName,
           email: updated.email ?? profile.email,
           phone: updated.phone ?? profile.phone,
+          nin: updated.nin ?? profile.nin,
         });
         setSavedEmail(updated.email ?? profile.email);
         setEmailPassword('');
@@ -214,7 +218,6 @@ export default function ProfilePage() {
   };
 
   const user = session?.user;
-  const initials = user?.name ? user.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) : '?';
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -238,15 +241,12 @@ export default function ProfilePage() {
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
         <div className="bg-gradient-to-r from-[#d00020] to-[#a00018] p-6 sm:p-8">
           <div className="flex items-center gap-5">
-            <div className="relative h-20 w-20 shrink-0">
-              {user?.image ? (
-                <img src={user.image} alt="" className="h-20 w-20 rounded-full object-cover ring-2 ring-white/30" />
-              ) : (
-                <div className="flex h-20 w-20 items-center justify-center rounded-full bg-white/20 text-2xl font-bold text-white shadow-inner ring-2 ring-white/30">
-                  {initials}
-                </div>
-              )}
-            </div>
+            <UserAvatar
+              name={user?.name}
+              src={user?.image}
+              size="lg"
+              className="ring-2 ring-white/30"
+            />
             <div className="min-w-0 text-white">
               <h2 className="text-xl font-bold truncate">{user?.name || 'User'}</h2>
               <p className="mt-0.5 text-sm text-white/80 truncate">{user?.email || ''}</p>
@@ -313,6 +313,15 @@ export default function ProfilePage() {
             <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">Phone</Label>
             <Input value={profile.phone} onChange={e => setProfile(p => ({ ...p, phone: e.target.value }))} />
           </div>
+          <div className="space-y-1">
+            <Label className="text-xs font-medium text-gray-700 dark:text-gray-300">NIN (National Identification Number)</Label>
+            <Input
+              value={profile.nin}
+              maxLength={32}
+              placeholder="Enter your NIN"
+              onChange={e => setProfile(p => ({ ...p, nin: e.target.value }))}
+            />
+          </div>
         </div>
       </div>
 
@@ -334,6 +343,8 @@ export default function ProfilePage() {
               });
               const j = await res.json().catch(() => null);
               if (!res.ok || !j?.success) throw new Error(j?.error || 'Failed to save profile picture');
+              // Update the navbar immediately, without waiting for a refresh.
+              window.dispatchEvent(new CustomEvent(AVATAR_UPDATED_EVENT, { detail: { avatar: url || null } }));
               await updateSession();
               showMsg('success', url ? 'Profile picture updated' : 'Profile picture removed');
             }}
@@ -350,7 +361,10 @@ export default function ProfilePage() {
             <PenLine className="h-5 w-5 text-gray-500" />
             <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Signature Image</h3>
           </div>
-          <p className="mb-4 text-xs text-gray-500">Upload your handwritten signature. It appears on requests, receipts and invoices you sign.</p>
+          <p className="mb-4 text-xs text-gray-500">
+            Upload your handwritten signature. It is standardised to 1000 × 400 px (5:2) with optional
+            background removal so it fits every signing slot cleanly on vouchers and documents.
+          </p>
           <SignatureUpload
             value={sigData?.signatureImage || ''}
             onChange={async (url) => {

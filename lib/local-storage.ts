@@ -4,6 +4,7 @@ import { chmod, mkdir, open, rename, unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
+import { SIGNATURE_STANDARD } from "./signature-standard";
 
 export const ALLOWED_FOLDERS = [
   "signatures",
@@ -316,16 +317,21 @@ async function sanitizeImageInner(
   }
 
   if (kind === "signature") {
+    // Always standardise to the signing slot size (5:2), preserving transparency.
+    const fit = {
+      fit: "contain" as const,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    };
     let out = await pipeline
       .rotate()
-      .resize(1200, 600, { fit: "inside", withoutEnlargement: true })
+      .resize(SIGNATURE_STANDARD.width, SIGNATURE_STANDARD.height, fit)
       .png({ compressionLevel: 9 })
       .toBuffer();
     if (out.byteLength > 2 * 1024 * 1024) {
       out = await sharp(input, { limitInputPixels: 40_000_000, failOn: "error", animated: false })
         .rotate()
-        .resize(1200, 600, { fit: "inside", withoutEnlargement: true })
-        .png({ compressionLevel: 9, palette: true, quality: 80 })
+        .resize(SIGNATURE_STANDARD.width, SIGNATURE_STANDARD.height, fit)
+        .png({ compressionLevel: 9, palette: true, quality: 85 })
         .toBuffer();
     }
     if (out.byteLength > 2 * 1024 * 1024) throw new FileValidationError("Signature image is too large after compression");

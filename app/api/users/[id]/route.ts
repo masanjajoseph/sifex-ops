@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth, requirePermission, apiForbidden } from "@/features/auth/permissions.service";
+import { signLocalFileRefsDeep } from "@/lib/local-storage";
 import { springApiFetch } from "@/lib/spring-api";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
 
   const spring = await springApiFetch(`/api/v2/users/${id}`, { method: "GET", user: session.user });
-  return NextResponse.json(spring.data, { status: spring.status });
+  return NextResponse.json(signLocalFileRefsDeep(spring.data), { status: spring.status });
 }
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -38,7 +39,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     body: JSON.stringify(body),
     user: session.user,
   });
-  return NextResponse.json(spring.data, { status: spring.status });
+  return NextResponse.json(signLocalFileRefsDeep(spring.data), { status: spring.status });
 }
 
 export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -48,5 +49,5 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   const { id } = await params;
 
   const spring = await springApiFetch(`/api/v2/users/${id}`, { method: "DELETE", user: session.user });
-  return NextResponse.json(spring.data, { status: spring.status });
+  return NextResponse.json(signLocalFileRefsDeep(spring.data), { status: spring.status });
 }
