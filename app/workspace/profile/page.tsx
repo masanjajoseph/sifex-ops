@@ -16,6 +16,7 @@ import { PinInput } from '@/components/ui/PinInput';
 import { ImageUpload } from '@/components/ui/ImageUpload';
 import { SignatureUpload } from '@/components/ui/SignatureUpload';
 import { AVATAR_UPDATED_EVENT, UserAvatar } from '@/components/ui/UserAvatar';
+import { PwaInstallCard } from '@/components/pwa/PwaInstallCard';
 
 interface SignatureData {
   signatureImage: string | null;
@@ -236,6 +237,7 @@ export default function ProfilePage() {
         </div>
       )}
 
+      <PwaInstallCard />
       <AuthenticatorSettings />
       {/* Profile Header Card */}
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
