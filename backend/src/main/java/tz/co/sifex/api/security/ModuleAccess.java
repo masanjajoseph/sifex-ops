@@ -11,6 +11,7 @@ final class ModuleAccess {
         String resource = parts[0];
         String id = parts.length > 1 ? parts[1] : "";
         boolean read = "GET".equals(method) || "HEAD".equals(method);
+        if (resource.equals("recycle")) return read || method.equals("POST");
         if (resource.equals("rules")) return read && user.hasPermission("settings.view");
         if (resource.equals("inbox")) return read;
         if (resource.equals("activity-feed")) return read && user.hasPermission("audit.view");

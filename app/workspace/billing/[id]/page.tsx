@@ -44,6 +44,7 @@ interface CustomerInfo {
 }
 
 interface BillingDetail {
+  invoiceNumber: string; invoiceVersion: number;
   id: string;
   houseAWBId?: string;
   masterAWBId?: string;
@@ -155,7 +156,7 @@ export default function BillingDetailPage() {
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `SIFEX-INVOICE-${bill.id.slice(0, 8).toUpperCase()}.pdf`;
+      link.download = `SIFEX-INVOICE-${bill.invoiceNumber}.pdf`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -214,9 +215,10 @@ export default function BillingDetailPage() {
   const taxTsh = subtotalTsh * 0.18;
   const total = subtotal + tax;
   const totalTsh = subtotalTsh + taxTsh;
-  const invNum = bill.id.slice(0, 8).toUpperCase();
+  const invNum = bill.invoiceNumber;
 
   const invoiceData: InvoiceData = {
+    invoiceVersion: bill.invoiceVersion,
     invoiceNo: invNum,
     invoiceDate: bill.invoicedAt
       ? new Date(bill.invoicedAt).toLocaleDateString('en-GB')
@@ -309,6 +311,7 @@ export default function BillingDetailPage() {
         </div>
       )}
 
+      <button type="button" onClick={()=>window.print()} className="rounded-md border px-4 py-2 text-sm print:hidden">Print invoice</button>
       <EnterpriseInvoice data={invoiceData} hideActions colors={{ primary: '#d00020', secondary: '#100030', accent: '#F5F5F5' }} />
 
       {bill.payments.length > 0 && (

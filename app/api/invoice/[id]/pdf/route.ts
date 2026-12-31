@@ -50,27 +50,17 @@ export async function GET(
     const response = await page.goto(url.href, { waitUntil: "domcontentloaded" });
     if (!response?.ok()) throw new Error("Invoice print page unavailable");
     if (new URL(page.url()).pathname === "/login") return new NextResponse("Session expired", { status: 401 });
-    await page.waitForSelector("[data-invoice-ready]");
-    await page.evaluate(async () => {
+
+    await page.waitForSelector('[data-invoice-ready]');
+    const number=await page.evaluate(async()=>{
       await document.fonts.ready;
-      await Promise.all(Array.from(document.images, image => image.decode().catch(() => {})));
+      await Promise.all(Array.from(document.images,img=>img.decode().catch(()=>{})));
+      return document.querySelector('[data-invoice-ready]')?.getAttribute('data-invoice-ready');
     });
-
-    // Hide navbar and remove layout padding before capturing PDF
-    await page.evaluate(() => {
-      const header = document.querySelector("header");
-      if (header) header.style.display = "none";
-      const main = document.querySelector("main");
-      if (main) {
-        main.style.padding = "0";
-        main.style.overflow = "visible";
-      }
-      const shell = document.querySelector(".flex.flex-col.h-screen");
-      if (shell) (shell as HTMLElement).style.overflow = "visible";
-    });
-
+    if(!number || !/^\d+$/.test(number)) throw Error('Invoice unavailable');
     const pdfBuffer = await page.pdf({
       format: "A4",
+      preferCSSPageSize: true,
       printBackground: true,
       margin: { top: 0, bottom: 0, left: 0, right: 0 },
     });
@@ -79,7 +69,7 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="SIFEX-INVOICE-${id.slice(0, 8).toUpperCase()}.pdf"`,
+        "Content-Disposition": `attachment; filename="SIFEX-INVOICE-${number}.pdf"`,
       },
     });
   } catch (error) {

@@ -30,6 +30,7 @@ export interface InvoiceItem {
 
 export interface InvoiceData {
   invoiceNo: string;
+  invoiceVersion?: number;
   invoiceDate: string;
   accountNo: string;
   company: Company;
@@ -128,6 +129,16 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
   colors = { primary: '#d00020', secondary: '#100030', accent: '#F5F5F5' },
 }) => {
   const componentRef = useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const sheet=componentRef.current;
+    const wrapper=sheet?.parentElement;
+    if(!sheet||!wrapper)return;
+    const observer=new ResizeObserver(([entry])=>{
+      sheet.style.setProperty('--preview-scale',String(Math.min(1,entry.contentRect.width/794)));
+    });
+    observer.observe(wrapper);
+    return ()=>observer.disconnect();
+  },[]);
   const logoRef = useRef<HTMLImageElement>(null);
 
   const reactToPrintFn = useReactToPrint({
@@ -171,7 +182,7 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
   const statusCfg = status ? STATUS_STYLES[status] || { label: status, bg: '#6b7280', text: '#fff' } : null;
 
   return (
-    <div className="invoice-root flex flex-col items-center p-4 bg-gray-100 min-h-screen">
+    <div className="invoice-root flex flex-col items-center bg-gray-100">
       {!hideActions && (
         <div className="flex gap-4 mb-6 print:hidden">
           <button
@@ -185,10 +196,11 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
       )}
 
       <div
-        ref={componentRef}
+        ref={componentRef} data-invoice-ready={invoiceNo}
         className="w-[210mm] min-h-[297mm] bg-white shadow-[0_8px_30px_rgba(0,0,0,0.12)] print:shadow-none relative overflow-hidden"
         style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
       >
+        {statusCfg && <div style={{position:'absolute',zIndex:12,top:40,right:-55,width:240,transform:'rotate(45deg)',background:statusCfg.bg,color:statusCfg.text,fontWeight:800,fontSize:14,lineHeight:'34px',textAlign:'center',textTransform:'uppercase',boxShadow:'0 2px 6px #0003'}}>{statusCfg.label}</div>}
         {/* ──────────────── DECORATIVE BACKGROUND SHAPES ──────────────── */}
         <svg
           className="absolute top-0 right-0 w-[520px] h-[520px]"
@@ -316,21 +328,13 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
             </div>
           </div>
 
-          <div className="relative flex items-start gap-3 pr-6 pt-2" style={{ zIndex: 5 }}>
+          <div className="relative flex items-start gap-3 pr-24 pt-2" style={{ zIndex: 5 }}>
             <h1
               className="text-4xl font-black tracking-[0.15em] uppercase"
               style={{ color: '#fff', textShadow: '0 2px 8px rgba(0,0,0,0.15)' }}
             >
               INVOICE
             </h1>
-            {statusCfg && (
-              <span
-                className="inline-block rounded-md px-3 py-1.5 text-[11px] font-bold tracking-wider uppercase shadow-md"
-                style={{ backgroundColor: statusCfg.bg, color: statusCfg.text }}
-              >
-                {statusCfg.label}
-              </span>
-            )}
           </div>
         </div>
 
@@ -355,6 +359,7 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
             <p className="text-sm">
               <span className="font-semibold text-gray-500">Invoice No:</span>{' '}
               <span className="font-bold text-lg" style={{ color: colors.primary }}>{invoiceNo}</span>
+              {(data.invoiceVersion??1)>1 && <small className="ml-2 rounded bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-900">DUPLICATE</small>}
             </p>
             <p className="text-sm">
               <span className="font-semibold text-gray-500">Invoice Date:</span>{' '}
@@ -601,58 +606,20 @@ const EnterpriseInvoice: React.FC<EnterpriseInvoiceProps> = ({
         .invoice-text-secondary { color: ${colors.secondary}; }
         .invoice-bg-accent { background-color: ${colors.accent}; }
         .invoice-text-accent { color: ${colors.accent}; }
+        .invoice-root {color:#111827; color-scheme: light; overflow:auto;align-items:safe center}
+        @media screen { [data-invoice-ready] {zoom:var(--preview-scale,1)} }
         @media print {
-          @page {
-            size: A4;
-            margin: 0;
+          @page {size:A4; margin:0}
+          body *:has(.invoice-root),body:has(.invoice-root),html:has(.invoice-root),.invoice-root {
+            display:block!important;position:static!important;overflow:visible!important;
+            padding:0!important;margin:0!important;height:auto!important;min-height:0!important;
+            max-height:none!important;width:210mm!important;max-width:none!important;background:white!important;
           }
-          body {
-            margin: 0;
-            padding: 0;
-            background: white !important;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          .invoice-root {
-            padding: 0 !important;
-            background: white !important;
-            min-height: auto !important;
-          }
-          .print\\:shadow-none {
-            box-shadow: none !important;
-          }
-          .print\\:hidden {
-            display: none !important;
-          }
-          .min-h-screen {
-            min-height: auto !important;
-          }
-          .bg-gray-100 {
-            background: white !important;
-          }
-          .p-4 {
-            padding: 0 !important;
-          }
-          .mb-6 {
-            margin-bottom: 0 !important;
-          }
-          .gap-4 {
-            gap: 0 !important;
-          }
-          .flex-col {
-            flex-direction: column !important;
-          }
-
-          .w-\\[210mm\\] {
-            width: 100% !important;
-            max-width: 210mm !important;
-          }
-          .min-h-\\[297mm\\] {
-            min-height: 100vh !important;
-          }
-          .shadow-\\[0_8px_30px_rgba\\(0\\,0\\,0\\,0\\.12\\)\\] {
-            box-shadow: none !important;
-          }
+          body:has(.invoice-root) > :not(:has(.invoice-root),.invoice-root),
+          body *:has(.invoice-root) > :not(:has(.invoice-root),.invoice-root),.invoice-root .print\\:hidden {display:none!important}
+          [data-invoice-ready] {box-shadow:none!important;overflow:hidden!important;contain:paint;min-height:296.5mm!important;clip-path:inset(0)}
+          .invoice-root * {-webkit-print-color-adjust:exact;print-color-adjust:exact}
+          .invoice-root tr {break-inside:avoid}
         }
       `}</style>
     </div>

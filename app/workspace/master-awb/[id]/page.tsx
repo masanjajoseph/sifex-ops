@@ -90,6 +90,7 @@ const statusVariant = (s: string) => {
 
 
 
+import { useRelease, ReleaseHistory } from '@/components/workspace/Release';
 export default function MasterAWBDtailPage() {
   const postWorkflowAction = useWorkflowAction();
   const params = useParams();
@@ -143,9 +144,11 @@ export default function MasterAWBDtailPage() {
     return () => window.removeEventListener(OUTBOX_SYNCED_EVENT, onSynced);
   }, [params.id]);
 
+  const release=useRelease(()=>fetchDetail(true));
   const handleAction = async (workflowAction: WorkflowAction) => {
     if (!shipment || activeAction) return;
     const action = workflowAction.action;
+    if(release.open(shipment as any,action))return;
     setActiveAction(action);
     try {
       const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId: shipment.id, action });
@@ -205,6 +208,7 @@ export default function MasterAWBDtailPage() {
 
   return (
     <div className="space-y-6">
+      {release.dialog}<ReleaseHistory houses={shipment.houseAWBs as any}/>
       <PageHeader
         title={shipment.awbNumber}
         description={`Tracking: ${shipment.trackingNumber}`}

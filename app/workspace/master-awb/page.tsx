@@ -1,4 +1,5 @@
 'use client';
+import {DeleteRecord} from '@/components/workspace/Recycle';
 
 import { useState, useEffect, useMemo } from 'react';
 import { Plus, Search, FileText, Filter, RefreshCw } from 'lucide-react';
@@ -67,7 +68,7 @@ export default function MasterAWBPage() {
     [data, search]
   );
 
-  const columns = [
+  const columns = [{header:'Manage',id:'manage',cell:(info:any)=><DeleteRecord item={{module:'master-awb',id:info.row.original.id,label:info.row.original.awbNumber}} refresh={fetchData}/>},
     { header: 'AWB Number', accessorKey: 'awbNumber' as const },
     { header: 'Tracking', accessorKey: 'trackingNumber' as const },
     { header: 'Sender', accessorKey: 'senderName' as const },

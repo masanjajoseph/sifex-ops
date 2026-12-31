@@ -83,7 +83,7 @@ public class BillingController {
 
         Integer total = jdbc.queryForObject("select count(*) from billing_records b" + where, params, Integer.class);
         List<Map<String, Object>> items = jdbc.queryForList("""
-                select b.id::text as id, b.house_awb_id::text as "houseAWBId", b.master_awb_id::text as "masterAWBId", b.customer_id::text as "customerId",
+                select invoice_label(b.invoice_number) as "invoiceNumber",b.invoice_version as "invoiceVersion", b.id::text as id, b.house_awb_id::text as "houseAWBId", b.master_awb_id::text as "masterAWBId", b.customer_id::text as "customerId",
                        b.status::text as status, b.total_amount as "totalAmount", b.currency, b.paid_amount as "paidAmount", b.remaining_amount as "remainingAmount",
                        b.signed_by_id::text as "signedById", b.signed_at as "signedAt",
                        coalesce((select jsonb_agg(jsonb_build_object('paymentMethod', payment_method) order by payment_date)
@@ -111,7 +111,7 @@ public class BillingController {
 
     public ResponseEntity<?> invoice(UUID id, UUID customerId) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
-                select b.id::text as id, b.house_awb_id::text as "houseAWBId", b.master_awb_id::text as "masterAWBId", b.customer_id::text as "customerId",
+                select invoice_label(b.invoice_number) as "invoiceNumber",b.invoice_version as "invoiceVersion", b.id::text as id, b.house_awb_id::text as "houseAWBId", b.master_awb_id::text as "masterAWBId", b.customer_id::text as "customerId",
                        b.status::text as status, b.total_amount as "totalAmount", b.currency, b.paid_amount as "paidAmount", b.remaining_amount as "remainingAmount",
                        b.signed_at as "signedAt", b.signed_by_id::text as "signedById",
                        b.created_at as "createdAt", b.updated_at as "updatedAt",
@@ -209,6 +209,10 @@ public class BillingController {
         String houseAWBId = s(body.get("houseAWBId"));
         if (houseAWBId == null) return ResponseEntity.badRequest().body(Map.of("success", false, "error", "houseAWBId is required"));
 
+        var issueParams=Map.of("house",UUID.fromString(houseAWBId));
+        if(jdbc.queryForList("select id from house_awbs where id=:house and deleted_at is null for update",issueParams).isEmpty() ||
+           !jdbc.queryForList("select id from billing_records where house_awb_id=:house and deleted_at is null",issueParams).isEmpty())
+            return ResponseEntity.status(409).body(Map.of("error","Check HAWB and existing invoices."));
         List<Map<String, Object>> chargesIn = castList(body.get("charges"));
         double total = 0d;
         for (Map<String, Object> c : chargesIn) total += d(c.get("amount"), 0d);

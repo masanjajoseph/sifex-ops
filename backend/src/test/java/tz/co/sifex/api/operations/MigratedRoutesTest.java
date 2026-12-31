@@ -349,7 +349,30 @@ join parcels p on p.house_awb_id=h.id where m.created_by_id=? and h.pieces=2 and
                                     Integer.class,
                                     driver));
                     verifyWarehouseStorage();
+                    verifyBatches(db.queryForObject("select id from master_awbs where created_by_id=?",UUID.class,driver));
                 });
+    }
+
+    private void verifyBatches(UUID master) {
+        var service = new tz.co.sifex.api.workflow.WorkflowService(store.db);
+        var customs = new AuthenticatedUser(driver.toString(),"test@example.test",List.of(),List.of("customs.update","warehouse.receive"),null,null,null);
+        var first=db.queryForObject("select id from house_awbs where master_awb_id=?",UUID.class,master);
+        db.update("update master_awbs set workflow_status='UNDER_CLEARANCE', workflow_stage='IMPORT' where id=?",master);
+        db.update("update house_awbs set master_awb_id=?,workflow_status='UNDER_CLEARANCE',workflow_stage='IMPORT' where id in (?,?)",master,first,house);
+        var cmd=Map.<String,Object>of("houseIds",List.of(first.toString()));
+        var id=master.toString();
+        assertThrows(IllegalArgumentException.class,()->service.execute("MasterAWB",id,"RELEASE_CLEARANCE",customs,Map.of()));
+        assertThrows(SecurityException.class,()->service.execute("MasterAWB",id,"RELEASE_CLEARANCE",user,cmd));
+        service.execute("MasterAWB",id,"RELEASE_CLEARANCE",customs,cmd);
+        assertThrows(IllegalArgumentException.class,()->service.execute("MasterAWB",id,"RELEASE_CLEARANCE",customs,cmd));
+        service.execute("MasterAWB",id,"RECEIVE_INTO_WAREHOUSE",customs,Map.of("batch",1));
+        assertEquals("UNDER_CLEARANCE",db.queryForObject("select workflow_status from master_awbs where id=?",String.class,master));
+        assertEquals("UNDER_CLEARANCE",db.queryForObject("select workflow_status from house_awbs where id=?",String.class,house));
+        service.execute("MasterAWB",id,"RELEASE_CLEARANCE",customs,Map.of("houseIds",List.of(house.toString())));
+        assertEquals("WAREHOUSE",db.queryForObject("select workflow_status from house_awbs where id=?",String.class,first));
+        assertEquals("RELEASED",db.queryForObject("select workflow_status from master_awbs where id=?",String.class,master));
+        service.execute("MasterAWB",id,"RECEIVE_INTO_WAREHOUSE",customs,Map.of("batch",2));
+        assertEquals("WAREHOUSE",db.queryForObject("select workflow_status from master_awbs where id=?",String.class,master));
     }
 
     private void verifyWarehouseStorage() {

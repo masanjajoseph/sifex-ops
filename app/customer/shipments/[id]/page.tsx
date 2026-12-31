@@ -158,7 +158,7 @@ export default function CustomerShipmentDetail() {
             <div className="mt-3 space-y-2">
               {data.billingRecords.map((b: any) => (
                 <div key={b.id} className="flex items-center justify-between text-sm">
-                  <span className="text-gray-400">#{b.id.slice(0, 8).toUpperCase()}</span>
+                  <span className="text-gray-400">#{b.invoiceNumber}</span>
                   <span className="text-white">{b.currency} {b.totalAmount.toLocaleString()}</span>
                   <span className={`text-xs ${b.status === 'PAID' ? 'text-green-400' : 'text-yellow-400'}`}>{b.status.replace(/_/g, ' ')}</span>
                 </div>

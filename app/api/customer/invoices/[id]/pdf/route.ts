@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {portal} from '@/lib/portal';
+import {getTokenFromCookie} from '@/lib/customer-auth';
 import puppeteer from 'puppeteer-core';
 
 export const dynamic = 'force-dynamic';
@@ -9,43 +11,33 @@ export async function GET(
 ) {
   const { id } = await params;
 
+  const token=getTokenFromCookie(req);
+  if(!token) return new NextResponse('Unauthorized',{status:401});
+  const access=await portal(req,'invoices',id);
+  if(!access.ok)return access;
   const browser = await puppeteer.launch({
     headless: true,
-    executablePath: '/usr/bin/google-chrome',
+    executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/google-chrome',
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
   });
 
   try {
     const page = await browser.newPage();
 
-    const cookieHeader = req.headers.get('cookie');
-    if (cookieHeader) {
-      const cookies = cookieHeader.split(';').map((c) => c.trim());
-      for (const cookie of cookies) {
-        const [name, value] = cookie.split('=');
-        if (name && value) {
-          await page.setCookie({ name, value, domain: new URL(req.url).hostname, path: '/' });
-        }
-      }
-    }
-
-    const origin = req.nextUrl.origin;
-    const url = `${origin}/customer/invoices/${id}/print?pdf=true`;
-    await page.goto(url, { waitUntil: 'networkidle0' });
-
-    await page.evaluate(() => {
-      const header = document.querySelector('header');
-      if (header) header.style.display = 'none';
-      const main = document.querySelector('main');
-      if (main) {
-        main.style.padding = '0';
-        main.style.overflow = 'visible';
-      }
+    const origin=process.env.INVOICE_RENDER_ORIGIN || `http://localhost:${process.env.PORT||3000}`;
+    const url=new URL(`/customer/invoices/${encodeURIComponent(id)}/print?pdf=true`,origin);
+    await page.setCookie({name:'customer_session',value:token,url:url.origin,path:'/'});
+    await page.goto(url.href,{waitUntil:'domcontentloaded'});
+    await page.waitForSelector('[data-invoice-ready]');
+    const number=await page.evaluate(async()=>{
+      await document.fonts.ready;
+      await Promise.all(Array.from(document.images,img=>img.decode().catch(()=>{})));
+      return document.querySelector('[data-invoice-ready]')?.getAttribute('data-invoice-ready');
     });
-    await new Promise((r) => setTimeout(r, 300));
-
+    if(!number || !/^\d+$/.test(number)) throw Error('Invoice unavailable');
     const pdfBuffer = await page.pdf({
       format: 'A4',
+      preferCSSPageSize: true,
       printBackground: true,
       margin: { top: 0, bottom: 0, left: 0, right: 0 },
     });
@@ -56,7 +48,7 @@ export async function GET(
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="SIFEX-INVOICE-${id.slice(0, 8).toUpperCase()}.pdf"`,
+        'Content-Disposition': `attachment; filename="SIFEX-INVOICE-${number}.pdf"`,
       },
     });
   } catch (error) {

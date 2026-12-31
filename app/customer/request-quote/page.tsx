@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, CheckCircle, AlertCircle, Loader2, Package, MapPin, User, Mail, Phone, Building } from 'lucide-react';
 import { Logo } from '@/components/ui/Logo';
-import { useCustomer } from '../layout';
+import { useCustomer } from '../context';
 
 interface Station {
   id: string;

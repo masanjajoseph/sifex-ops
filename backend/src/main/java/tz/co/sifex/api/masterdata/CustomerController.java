@@ -148,21 +148,7 @@ public class CustomerController {
         return getById(id, authentication);
     }
 
-    @DeleteMapping("/{id}")
-    public ResponseEntity<?> delete(@PathVariable String id, Authentication authentication) {
-        if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser)) {
-            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
-        }
-        UUID uuid;
-        try { uuid = UUID.fromString(id); } catch (Exception e) { return ResponseEntity.status(404).body(Map.of("success", false, "error", "Customer not found")); }
 
-        List<Map<String, Object>> existing = jdbc.queryForList(
-                "select id from customers where id = :id::uuid and deleted_at is null", new MapSqlParameterSource("id", uuid));
-        if (existing.isEmpty()) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Customer not found"));
-
-        jdbc.update("update customers set deleted_at = now(), updated_at = now() where id = :id::uuid", new MapSqlParameterSource("id", uuid));
-        return ResponseEntity.ok(Map.of("success", true, "data", Map.of("deleted", true)));
-    }
 
     private String s(Object v, String d) { if (v == null) return d; String t = String.valueOf(v).trim(); return t.isEmpty() ? d : t; }
     private double n(Object v) { if (v == null || String.valueOf(v).isBlank()) return 0d; try { return Double.parseDouble(String.valueOf(v)); } catch (Exception e) { return 0d; } }

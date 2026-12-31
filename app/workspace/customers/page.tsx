@@ -1,4 +1,5 @@
 'use client';
+import {DeleteRecord} from '@/components/workspace/Recycle';
 
 import { useState, useEffect, useMemo } from 'react';
 import { Users, Search, RefreshCw, Plus, Loader2, AlertCircle } from 'lucide-react';
@@ -184,7 +185,7 @@ export default function CustomersPage() {
                     <p className="text-xs text-gray-500 dark:text-gray-400">{c.code} · {c.email || 'N/A'}</p>
                   </div>
                 </div>
-                <StatusBadge status={c.isActive ? 'success' : 'pending'} label={c.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                <StatusBadge status={c.isActive ? 'success' : 'pending'} label={c.isActive ? 'ACTIVE' : 'INACTIVE'} /><DeleteRecord item={{module:'customers',id:c.id,label:c.name}} refresh={fetchData}/>
               </div>
             ))}
           </div>

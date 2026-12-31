@@ -7,6 +7,7 @@ import { Loader2, AlertCircle, CheckCircle2, CreditCard, Smartphone, Building2, 
 type PaymentStep = "methods" | "card" | "mobile" | "lipanamba" | "bank" | "cash" | "processing" | "done";
 
 interface BillingDetail {
+  invoiceNumber: string; invoiceVersion: number;
   id: string;
   totalAmount: number;
   currency: string;
@@ -118,7 +119,7 @@ export default function PaymentInvoicePage() {
           billingId: bill.id,
           mobileNo: phone,
           network: selectedNetwork,
-          product: `SIFEX-${bill.houseAWB?.houseAWBNumber || bill.id.slice(0, 8)}`,
+          product: `SIFEX-${bill.houseAWB?.houseAWBNumber || bill.invoiceNumber}`,
         }),
       });
       const json = await res.json();
@@ -179,7 +180,7 @@ export default function PaymentInvoicePage() {
         <div className="mb-6 rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="flex items-center justify-between">
             <span className="text-sm text-gray-500 dark:text-gray-400">Invoice #</span>
-            <span className="text-sm font-semibold text-gray-900 dark:text-white">{bill.id.slice(0, 8).toUpperCase()}</span>
+            <span className="text-sm font-semibold text-gray-900 dark:text-white">{bill.invoiceNumber}</span>
           </div>
           <div className="mt-2 flex items-center justify-between">
             <span className="text-sm text-gray-500 dark:text-gray-400">HAWB</span>
@@ -339,7 +340,7 @@ export default function PaymentInvoicePage() {
               </div>
               <div className="mt-4 rounded-lg bg-amber-50 p-3 dark:bg-amber-950/30">
                 <p className="text-xs text-amber-800 dark:text-amber-300">
-                  Amount: <strong>TZS {totalTzs.toLocaleString()}</strong> | Reference: <strong>{bill.id.slice(0, 8).toUpperCase()}</strong>
+                  Amount: <strong>TZS {totalTzs.toLocaleString()}</strong> | Reference: <strong>{bill.invoiceNumber}</strong>
                 </p>
               </div>
             </div>
@@ -363,7 +364,7 @@ export default function PaymentInvoicePage() {
               </div>
               <div className="mt-4 rounded-lg bg-amber-50 p-3 dark:bg-amber-950/30">
                 <p className="text-xs text-amber-800 dark:text-amber-300">
-                  Amount: <strong>TZS {totalTzs.toLocaleString()}</strong> | Reference: <strong>{bill.id.slice(0, 8).toUpperCase()}</strong>
+                  Amount: <strong>TZS {totalTzs.toLocaleString()}</strong> | Reference: <strong>{bill.invoiceNumber}</strong>
                 </p>
               </div>
             </div>
@@ -380,7 +381,7 @@ export default function PaymentInvoicePage() {
                   Visit our office to pay in cash. Bring your invoice reference number.
                 </p>
                 <div className="mt-3 space-y-1 text-sm text-gray-600 dark:text-gray-400">
-                  <p><strong>Reference:</strong> {bill.id.slice(0, 8).toUpperCase()}</p>
+                  <p><strong>Reference:</strong> {bill.invoiceNumber}</p>
                   <p><strong>Amount:</strong> TZS {totalTzs.toLocaleString()}</p>
                 </div>
               </div>

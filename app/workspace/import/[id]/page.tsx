@@ -100,6 +100,7 @@ const statusVariant = (s: string) => {
   return 'pending' as const;
 };
 
+import { useRelease, ReleaseHistory } from '@/components/workspace/Release';
 export default function ImportOperationsCenter() {
   const postWorkflowAction = useWorkflowAction();
   const router = useRouter();
@@ -128,8 +129,10 @@ export default function ImportOperationsCenter() {
     return () => window.removeEventListener(OUTBOX_SYNCED_EVENT, onSynced);
   }, [fetchShipment]);
 
+  const release=useRelease(fetchShipment);
   const handleAction = async (action: string) => {
     if (!params.id || actionLoading) return;
+    if(release.open(data,action)){setConfirmAction(null);return}
     setActionLoading(action);
     try {
       const result = await postWorkflowAction({ entityType: 'MasterAWB', entityId: String(params.id), action });
@@ -165,9 +168,11 @@ export default function ImportOperationsCenter() {
   const status = data.workflowStatus || '';
   const actions = STATUS_ACTIONS[status] || [];
 
-  const renderQuickActions = () => actions.length > 0 && (
+  const renderQuickActions = () => (
     <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-gray-50/50 px-5 py-2 dark:border-gray-800 dark:bg-gray-800/30">
       <span className="w-full sm:w-auto sm:mr-2 text-xs font-medium text-gray-500">Quick actions</span>
+      {status==='UNDER_CLEARANCE' && !actions.some(a=>a.action==='RELEASE_CLEARANCE') && <Button onClick={()=>handleAction('RELEASE_CLEARANCE')}>Release cargo</Button>}
+      {data.houseAWBs?.some((h:any)=>h.releaseBatch&&['RELEASED','CUSTOMS_CLEARED'].includes(h.workflowStatus)) && !actions.some(a=>a.action==='RECEIVE_INTO_WAREHOUSE') && <Button onClick={()=>handleAction('RECEIVE_INTO_WAREHOUSE')}>Receive batch</Button>}
       {actions.map(a => (
         <Button key={a.action} size="sm" variant={a.variant || 'default'} className="min-h-10 flex-auto text-xs sm:min-h-8 sm:flex-none"
           onClick={() => {
@@ -221,13 +226,13 @@ export default function ImportOperationsCenter() {
         </div>
       </div>
 
-      {data.houseAwbs && data.houseAwbs.length > 0 && (
+      {data.houseAWBs && data.houseAWBs.length > 0 && (
         <div className="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="border-b border-gray-100 px-4 py-3 dark:border-gray-800">
-            <h3 className="text-sm font-semibold text-gray-900 dark:text-white">House AWBs ({data.houseAwbs.length})</h3>
+            <h3 className="text-sm font-semibold text-gray-900 dark:text-white">House AWBs ({data.houseAWBs.length})</h3>
           </div>
           <div className="divide-y divide-gray-100 dark:divide-gray-800">
-            {data.houseAwbs.map((h: any) => (
+            {data.houseAWBs.map((h: any) => (
               <div key={h.id} className="flex items-center justify-between px-4 py-2.5">
                 <div>
                   <p className="text-sm text-gray-900 dark:text-white">{h.houseAWBNumber}</p>
@@ -421,7 +426,7 @@ export default function ImportOperationsCenter() {
 
   return (
     <div className="space-y-4">
-      {notice&&<button role="status" onClick={()=>setNotice('')} className="fixed top-20 left-1/2 z-[120] w-[min(90vw,420px)] -translate-x-1/2 rounded-2xl bg-[#19132e] px-5 py-4 text-sm text-white shadow-xl">{notice} · Dismiss</button>}
+      {release.dialog}<ReleaseHistory houses={data.houseAWBs}/>{notice&&<button role="status" onClick={()=>setNotice('')} className="fixed top-20 left-1/2 z-[120] w-[min(90vw,420px)] -translate-x-1/2 rounded-2xl bg-[#19132e] px-5 py-4 text-sm text-white shadow-xl">{notice} · Dismiss</button>}
       <PageHeader
         title={`Import — ${data.awbNumber}`}
         description={`${data.trackingNumber || ''} · ${data.awbPieces} pcs · ${data.awbWeight} kg`}

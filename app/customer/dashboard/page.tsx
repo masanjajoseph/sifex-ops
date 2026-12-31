@@ -7,7 +7,7 @@ import {
   FileText, Clock, ArrowRight, Search
 } from 'lucide-react';
 import { Logo } from '@/components/ui/Logo';
-import { useCustomer } from '../layout';
+import { useCustomer } from '../context';
 
 export default function CustomerDashboard() {
   const router = useRouter();

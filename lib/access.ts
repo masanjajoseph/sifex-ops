@@ -38,6 +38,7 @@ export function canCall(actor: Actor, path: string, method: string, params: URLS
   const [, , resource, id, operation] = path.split('/');
   const read = method === 'GET' || method === 'HEAD';
   if (allowed(actor)) return true;
+  if(resource==='recycle')return read||method==='POST';
   if (resource === 'staff-requests') return true;
   if (resource === 'settings') return false;
   if (resource === 'driver') return allowed(actor, 'driver.view') && (read || (method === 'PATCH' && allowed(actor, 'driver.update')));

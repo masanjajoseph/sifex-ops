@@ -40,6 +40,7 @@ const statusVariant = (s: string) => {
   }
 };
 
+import { groups, warehouseCards } from '@/components/workspace/Release';
 export default function WarehousePage() {
   const postWorkflowAction = useWorkflowAction();
   const router = useRouter();
@@ -67,7 +68,7 @@ export default function WarehousePage() {
   const [selectedLocation, setSelectedLocation] = useState('');
   const [assignSaving, setAssignSaving] = useState(false);
   const [loadingZones, setLoadingZones] = useState(false);
-  const shipment = shipments.find(s => s.id === assignEntity);
+  const shipment = shipments.find(s => (s.id+'#'+s.batch) === assignEntity);
   const locations = (zones.find(z => z.id === selectedZone)?.locations ?? []).filter((l:any) => l.isActive);
   const selectedShelf = locations.find((l:any) => l.id === selectedLocation);
 
@@ -89,7 +90,7 @@ export default function WarehousePage() {
         fetch('/api/dashboard/warehouse', { cache: 'no-store' }),
         fetch('/api/house-awbs?limit=100&scope=warehouse', { cache: 'no-store' }),
       ]);
-      if (shipRes.ok) { const j = await shipRes.json(); setShipments(j.data || []); }
+      if (shipRes.ok) { const j = await shipRes.json(); setShipments(groups(j.data || [],true)); }
       if (statsRes.ok) { const j = await statsRes.json(); if (j.success) setStats(j.data); }
       if (hawbRes.ok) { const j = await hawbRes.json(); setHawbs(j.data || []); }
     } catch {} finally { setLoading(false); }
@@ -149,12 +150,12 @@ export default function WarehousePage() {
   }, [shipment?.destinationStationId, assignEntity]);
 
   const handleAssignShelf = async () => {
-    if (!assignEntity || !selectedLocation || assignSaving) return;
+    if (!shipment || !assignEntity || !selectedLocation || assignSaving) return;
     setAssignSaving(true);
     try {
       const result = await postWorkflowAction({
         entityType: 'MasterAWB',
-        entityId: assignEntity,
+        entityId: shipment.id, metadata:shipment.batch?{batch:shipment.batch}:undefined,
         action: 'ASSIGN_SHELF',
         locationId: selectedLocation,
       });
@@ -315,7 +316,7 @@ export default function WarehousePage() {
         warehouseHawbs.length === 0 ? <EmptyState icon={<Package className="h-12 w-12" />} title="No cargo in warehouse" description="HAWBs appear here when a shipment is received into the warehouse." />
         : <div className="divide-y divide-gray-100 dark:divide-gray-800 rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
             {warehouseHawbs.map((h: any) => {
-              const storage = shipments.find(s => s.id === h.masterAWBId)?.storageLabel;
+              const storage = shipments.find(s => s.id === h.masterAWBId && s.houseAWBs?.some((i:any)=>i.id===h.id))?.houseAWBs?.find((i:any)=>i.id===h.id)?.storageLabel;
               const charged = h.billingStatus === 'PAID';
               const riderAssigned = h.workflowStatus === 'RIDER_ASSIGNED';
               return (
@@ -354,17 +355,17 @@ export default function WarehousePage() {
       ) : tab === 'awaiting' ? (
         awaitingStorage.length === 0 ? <EmptyState icon={<Package className="h-12 w-12" />} title="No shipments awaiting storage" description="Import shipments will appear here when received into warehouse." />
         : <div className="divide-y divide-gray-100 dark:divide-gray-800 rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
-            {awaitingStorage.map((s: any) => (
-              <div key={s.id}>
+            {warehouseCards(awaitingStorage).map((s: any) => (
+              <div key={s.id+'#'+s.batch}>
                 <div className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
                   <div>
                     <p className="text-sm font-medium text-gray-900 dark:text-white">{s.awbNumber}</p>
-                    <p className="text-xs text-gray-500">{s.awbPieces} pcs · {s.awbWeight} kg</p>
+                    {s.units.map((u:any)=><p key={u.batch??u.id} className="text-xs text-gray-500">{s.merged&&'Batch '+u.batch+' · '}{u.awbPieces} pcs · {u.awbWeight} kg {u.storageLabel&&' · '+u.storageLabel}</p>)}
                   </div>
-                  <div className="flex items-center gap-2">
-                    {canAssign && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openAssignShelf(s.id)}>
-                      <Layers className="mr-1 h-3 w-3" /> Assign Shelf
-                    </Button>}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canAssign && s.units.map((u:any)=><Button key={u.batch??u.id} size="sm" variant="outline" className="h-7 text-xs" onClick={() => openAssignShelf(u.id+'#'+u.batch)}>
+                      <Layers className="mr-1 h-3 w-3" /> Assign Shelf {s.merged&&'· Batch '+u.batch}
+                    </Button>)}
                     <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => window.open(`/workspace/master-awb/${s.id}/label`, '_blank')}>
                       <Printer className="mr-1 h-3 w-3" /> Print Label
                     </Button>
@@ -376,12 +377,12 @@ export default function WarehousePage() {
       ) : tab === 'stored' ? (
         stored.length === 0 ? <EmptyState icon={<Layers className="h-12 w-12" />} title="No stored shipments" description="Stored shipments will appear here." />
         : <div className="divide-y divide-gray-100 dark:divide-gray-800 rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
-            {stored.map((s: any) => (
-              <div key={s.id} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
+            {warehouseCards(stored).map((s: any) => (
+              <div key={s.id+'#'+s.batch} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
                 <div>
                   <p className="text-sm font-medium text-gray-900 dark:text-white">{s.awbNumber}</p>
-                  <p className="text-xs text-gray-500">{s.awbPieces} pcs · {s.awbWeight} kg</p>
-                  <p className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">{s.storageLabel ? 'Zone / shelf · ' + s.storageLabel : 'Location not recorded'}</p>
+                  {s.units.map((u:any)=><p key={u.batch??u.id} className="text-xs text-gray-500">{s.merged&&'Batch '+u.batch+' · '}{u.awbPieces} pcs · {u.awbWeight} kg {u.storageLabel&&' · '+u.storageLabel}</p>)}
+
                 </div>
                 <div className="flex items-center gap-2">
                   <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => router.push(`/workspace/master-awb/${s.id}`)}><Package className="mr-1 h-3 w-3" /> View Shipment</Button>
@@ -394,7 +395,7 @@ export default function WarehousePage() {
         billing.length === 0 ? <EmptyState icon={<DollarSign className="h-12 w-12" />} title="No pending billing" description="Invoices are awaiting payment." />
         : <div className="divide-y divide-gray-100 dark:divide-gray-800 rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
             {billing.map((s: any) => (
-              <div key={s.id} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
+              <div key={s.id+'#'+s.batch} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center md:justify-between">
                 <div>
                   <p className="text-sm font-medium text-gray-900 dark:text-white">{s.awbNumber}</p>
                   <p className="text-xs text-gray-500">

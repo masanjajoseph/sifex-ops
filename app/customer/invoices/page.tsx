@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, DollarSign, FileText, CheckCircle, AlertCircle, Download } from 'lucide-react';
 import { Logo } from '@/components/ui/Logo';
-import { useCustomer } from '../layout';
+import { useCustomer } from '../context';
 
 export default function CustomerInvoices() {
   const router = useRouter();
@@ -59,7 +59,7 @@ export default function CustomerInvoices() {
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="flex items-center gap-2">
-                      <p className="text-sm font-medium text-white">#{inv.id.slice(0, 8).toUpperCase()}</p>
+                      <p className="text-sm font-medium text-white">#{inv.invoiceNumber} {inv.invoiceVersion>1 && <small>DUPLICATE</small>}</p>
                       {inv.houseAWB && <span className="text-xs text-gray-500">{inv.houseAWB.houseAWBNumber}</span>}
                     </div>
                     <p className="text-xs text-gray-500">{new Date(inv.createdAt).toLocaleDateString()}</p>

@@ -137,6 +137,7 @@ enum CustomsStatus {
 // ============================================
 
 model User {
+  nin String?
   employment EmployeeRecord? @relation("Employee")
   employeeUpdates EmployeeRecord[] @relation("EmployeeOfficer")
   contractsRecorded EmploymentContract[]
@@ -768,6 +769,10 @@ model MasterAWB {
 }
 
 model HouseAWB {
+  releaseBatch Int? @map("release_batch")
+  releasedAt DateTime? @map("released_at")
+  releasedBy String? @map("released_by") @db.Uuid
+  @@index([masterAWBId,releaseBatch],map:"house_release")
   id             String  @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
   masterAWBId    String? @map("master_awb_id") @db.Uuid
 
@@ -2031,6 +2036,9 @@ model CustomsItem {
 // ============================================
 
 model BillingRecord {
+  invoiceNumber BigInt @default(dbgenerated()) @map("invoice_number")
+  invoiceVersion Int @default(1) @map("invoice_version")
+  @@unique([invoiceNumber,invoiceVersion],map:"invoice_revision")
   id              String        @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
   customerId      String?       @map("customer_id") @db.Uuid
   houseAWBId      String?       @map("house_awb_id") @db.Uuid
@@ -2510,4 +2518,25 @@ model WorkforceSignature {
   staff User @relation("WorkforceSubject",fields:[employee],references:[id],onDelete:NoAction,onUpdate:NoAction)
   officer User @relation("WorkforceOfficer",fields:[actor],references:[id],onDelete:NoAction,onUpdate:NoAction)
   @@map("workforce_signatures")
+}
+
+model RecycleEntry {
+  id String @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  module String
+  recordId String @map("record_id") @db.Uuid
+  label String
+  reason String
+  deletedBy String @map("deleted_by") @db.Uuid
+  deletedAt DateTime @default(now()) @map("deleted_at")
+  restoredBy String? @map("restored_by") @db.Uuid
+  restoredAt DateTime? @map("restored_at")
+  children String[] @default([]) @db.Uuid
+  @@index([deletedBy,deletedAt],map:"bin_owner")
+  @@map("recycle_entries")
+}
+
+model InvoiceCounter {
+  singleton Boolean @id
+  lastNumber BigInt @map("last_number")
+  @@map("invoice_counter")
 }

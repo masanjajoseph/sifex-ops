@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Package, Search, ArrowLeft, ArrowRight, FileText, CheckCircle, Plane, Warehouse, Truck, Clock } from 'lucide-react';
 import { Logo } from '@/components/ui/Logo';
-import { useCustomer } from '../layout';
+import { useCustomer } from '../context';
 
 const statusIcon = (s: string) => {
   if (['DRAFT', 'VALIDATED', 'HAWB_GENERATED', 'MAWB_ASSIGNED', 'MANIFEST_CREATED', 'FLIGHT_ASSIGNED'].includes(s)) return Plane;

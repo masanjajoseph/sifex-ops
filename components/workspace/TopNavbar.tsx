@@ -1,4 +1,5 @@
 "use client";
+import {RecycleBin} from './Recycle';
 
 import {NotificationBell} from './NotificationBell';
 import Link from 'next/link';
@@ -272,6 +273,7 @@ export function TopNavbar() {
                 <User className="w-4 h-4" /> My settings
               </Link>
               <Link onClick={()=>setProfileOpen(false)} href="/workspace/staff" className="block px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-800">Staff Portal</Link>
+              <RecycleBin/>
               {session?.user?.roles?.some(r => ['ADMIN','SUPER_ADMIN'].includes(r)) && <Link onClick={()=>setProfileOpen(false)}
                 href="/workspace/settings"
                 className="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"

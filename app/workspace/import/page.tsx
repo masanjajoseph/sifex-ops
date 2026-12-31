@@ -21,7 +21,9 @@ import { useWorkflowQueueSubscription } from '@/hooks/useRealtimeSubscription';
 import { useWorkflowAction } from '@/lib/pwa/workflow-client';
 import { OUTBOX_SYNCED_EVENT } from '@/lib/pwa/outbox';
 
+import { groups, useRelease } from '@/components/workspace/Release';
 interface ImportItem {
+  batch?:number; merged?:boolean; houseAWBs?:any[];
   id: string;
   awbNumber: string;
   trackingNumber: string;
@@ -113,13 +115,13 @@ export default function ImportPage() {
     if (!silent) setLoading(true);
     try {
       const params = new URLSearchParams({ limit: '100', scope: 'import' });
-      if (selectedStatus) params.set('status', selectedStatus);
+
       if (search) params.set('search', search);
       const dataRes = await fetch(`/api/master-awbs?${params}`, { cache: 'no-store' });
       if(!dataRes.ok)throw Error();
       const j=await dataRes.json();
       if(call===latest.current){
-        setData(j.data||[]);
+        setData(groups<ImportItem>(j.data||[]).filter(r=>!selectedStatus||r.workflowStatus===selectedStatus));
         if(dataRes.headers.has('X-Sifex-Offline'))setNotice('Offline · showing saved shipments');
       }
     } catch {if(call===latest.current&&!silent)setNotice('Could not refresh shipments. Check your connection.')} finally {
@@ -144,7 +146,10 @@ export default function ImportPage() {
     return () => window.removeEventListener(OUTBOX_SYNCED_EVENT, onSynced);
   }, [fetchData]);
 
-  const handleAction = async (action: string, entityId: string) => {
+  const release=useRelease(()=>fetchData(true));
+  const handleAction = async (action: string, entityId: string,batch?:number) => {
+    const row=data.find(r=>r.id===entityId && r.batch===batch)
+    if(row && release.open(row,action))return;
     if (actionLoading[entityId]) return;
     setActionLoading(prev => ({ ...prev, [entityId]: action }));
     try {
@@ -326,7 +331,7 @@ export default function ImportPage() {
     );
     if (s === 'RELEASED') return (
       <div className="flex gap-1">
-        <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECEIVE_INTO_WAREHOUSE', item.id)}>
+        <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECEIVE_INTO_WAREHOUSE', item.id,item.batch)}>
           {actionLoading[item.id] === 'RECEIVE_INTO_WAREHOUSE' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Warehouse className="mr-1 h-3 w-3" />}
           {actionLoading[item.id] === 'RECEIVE_INTO_WAREHOUSE' ? 'Working...' : 'Receive Into Warehouse'}
         </Button>
@@ -466,7 +471,7 @@ export default function ImportPage() {
     if (s === 'CUSTOMS_CLEARED' || s === 'WAREHOUSE_RECEIVING') return (
       <div className="flex gap-1">
         {s === 'CUSTOMS_CLEARED' && (
-          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECEIVE_INTO_WAREHOUSE', item.id)}>
+          <Button size="sm" variant="default" className="h-7 text-xs" disabled={!!actionLoading[item.id]} onClick={() => handleAction('RECEIVE_INTO_WAREHOUSE', item.id,item.batch)}>
           {actionLoading[item.id] === 'RECEIVE_INTO_WAREHOUSE' ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Warehouse className="mr-1 h-3 w-3" />}
           {actionLoading[item.id] === 'RECEIVE_INTO_WAREHOUSE' ? 'Working...' : 'Release to Warehouse'}
           </Button>
@@ -516,7 +521,7 @@ export default function ImportPage() {
 
   return (
     <div className="space-y-6">
-      {notice&&<button role="status" onClick={()=>setNotice('')} className="fixed top-20 left-1/2 z-[120] w-[min(90vw,420px)] -translate-x-1/2 rounded-2xl bg-[#19132e] px-5 py-4 text-sm text-white shadow-xl">{notice} · Dismiss</button>}
+      {release.dialog}{notice&&<button role="status" onClick={()=>setNotice('')} className="fixed top-20 left-1/2 z-[120] w-[min(90vw,420px)] -translate-x-1/2 rounded-2xl bg-[#19132e] px-5 py-4 text-sm text-white shadow-xl">{notice} · Dismiss</button>}
       <PageHeader
         title="Import Operations"
         description="Handle import clearance, processing, and inbound logistics"
@@ -591,7 +596,7 @@ export default function ImportPage() {
                   {col.items.length === 0 ? (
                     <p className="py-4 text-center text-xs text-gray-400">No items</p>
                   ) : col.items.slice(0, 10).map(item => (
-                    <div key={item.id}
+                    <div key={item.id+'-'+item.batch}
                       className="cursor-pointer rounded-lg border border-gray-100 p-2 transition-colors hover:bg-gray-50 dark:border-gray-800 dark:hover:bg-gray-800/50"
                       onClick={() => router.push(`/workspace/import/${item.id}`)}>
                       <p className="text-xs font-medium text-gray-900 dark:text-white truncate">{item.awbNumber}</p>
@@ -607,7 +612,7 @@ export default function ImportPage() {
                             onClick={(ev) => {
                               ev.stopPropagation();
                               if (next.action === 'GOTO_WAREHOUSE') router.push('/workspace/warehouse');
-                              else handleAction(next.action, item.id);
+                              else handleAction(next.action, item.id,item.batch);
                             }}
                           >
                             {next.label}
@@ -634,7 +639,7 @@ export default function ImportPage() {
         <div className="rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
           <div className="divide-y divide-gray-100 dark:divide-gray-800">
             {data.map((i) => (
-              <div key={i.id}>
+              <div key={i.id+'-'+i.batch}>
                 <div
                   className="flex cursor-pointer flex-col items-start gap-3 p-4 md:flex-row md:items-center md:justify-between transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
                   onClick={() => router.push(`/workspace/import/${i.id}`)}
@@ -657,7 +662,7 @@ export default function ImportPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-gray-50/50 px-4 py-3 dark:border-gray-800 dark:bg-gray-800/30">
-                  {getStatusActions(i)}
+                  {getStatusActions(i)}{i.merged && <span className="text-xs text-emerald-600">Clearance completed</span>}
                 </div>
               </div>
             ))}

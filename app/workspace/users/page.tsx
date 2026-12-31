@@ -1,4 +1,5 @@
 'use client';
+import {DeleteRecord} from '@/components/workspace/Recycle';
 
 import { useMemo, useState, useCallback, useEffect } from 'react';
 import { Users, Shield, RefreshCw, Plus, Mail, Key, UserCheck, Search, X, Loader2, Eye, Pencil, Trash2 } from 'lucide-react';
@@ -289,7 +290,7 @@ export default function UsersPage() {
             title="Edit user"
           >
             <Pencil className="w-4 h-4" />
-          </button>
+          </button><DeleteRecord item={{module:'users',id:row.original.id,label:row.original.email}} refresh={fetchUsers}/>
         </div>
       ),
     },

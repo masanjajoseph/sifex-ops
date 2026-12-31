@@ -16,6 +16,7 @@ interface Payment {
 }
 
 interface BillingDetail {
+  invoiceNumber: string; invoiceVersion: number;
   id: string; status: string; totalAmount: number; currency: string; paidAmount: number; remainingAmount: number;
   billingCharges: BillingCharge[]; payments: Payment[]; createdAt: string; invoicedAt?: string;
   customer?: { name: string; phone: string | null; address: string | null; city: string | null } | null;
@@ -62,7 +63,7 @@ export default function CustomerInvoiceDetailPage() {
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `SIFEX-INVOICE-${bill.id.slice(0, 8).toUpperCase()}.pdf`;
+      link.download = `SIFEX-INVOICE-${bill.invoiceNumber}.pdf`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -120,7 +121,8 @@ export default function CustomerInvoiceDetailPage() {
   const totalTsh = subtotalTsh + taxTsh;
 
   const invoiceData: InvoiceData = {
-    invoiceNo: bill.id.slice(0, 8).toUpperCase(),
+    invoiceVersion: bill.invoiceVersion,
+    invoiceNo: bill.invoiceNumber,
     invoiceDate: bill.invoicedAt
       ? new Date(bill.invoicedAt).toLocaleDateString('en-GB')
       : new Date(bill.createdAt).toLocaleDateString('en-GB'),
@@ -183,6 +185,7 @@ export default function CustomerInvoiceDetailPage() {
         </div>
       )}
 
+      <button type="button" onClick={()=>window.print()} className="rounded-md border px-4 py-2 text-sm print:hidden">Print invoice</button>
       <EnterpriseInvoice data={invoiceData} hideActions colors={{ primary: '#d00020', secondary: '#100030', accent: '#F5F5F5' }} />
     </div>
   );

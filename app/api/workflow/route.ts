@@ -88,6 +88,16 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     });
   }
 
+  // A selected batch may be in the warehouse while the master is still under clearance.
+  // Spring validates its locked, current stage and permission inside the transition.
+  if(entityType==="MasterAWB" && metadata?.batch!=null &&
+     ["RECEIVE_INTO_WAREHOUSE","ASSIGN_BIN","ASSIGN_SHELF"].includes(action)){
+    if(!allowed(actor,action==="RECEIVE_INTO_WAREHOUSE"?"warehouse.receive":"warehouse.update"))
+      return apiError(new Error("Forbidden"),403);
+    const response=await springApiFetch("/api/v2/workflow",{method:"POST",user:session.user,
+      body:JSON.stringify({entityType,entityId,action,metadata,locationId,requestId})});
+    return NextResponse.json(response.data,{status:response.status});
+  }
   if (!module) {
     return apiError(
       new AppError(`Unknown module for status ${currentStatus}`, 400, "UNKNOWN_MODULE")

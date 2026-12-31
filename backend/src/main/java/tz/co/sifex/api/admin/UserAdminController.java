@@ -297,23 +297,7 @@ public class UserAdminController {
         return ResponseEntity.ok(mapUser(row, roles));
     }
 
-    @DeleteMapping("/{id}")
-    @Transactional
-    public ResponseEntity<?> delete(@PathVariable String id, Authentication authentication) {
-        AuthenticatedUser actor = principal(authentication);
-        if (actor == null) return unauthorized();
-        if (!actor.hasPermission("users.delete")) return forbidden();
 
-        jdbc.queryForList("select id from users where id=:id::uuid for update", new MapSqlParameterSource("id", id));
-        Map<String, Object> existing = loadRow(id);
-        if (existing == null) return notFound("User not found");
-
-        if (UUID.fromString(actor.userId()).equals(UUID.fromString(id)) || !new RolePolicy(jdbc, actor).target(id)) return forbidden();
-        jdbc.update("update users set deleted_at = now(), status = cast('DISABLED' as \"UserStatus\"), updated_at = now() where id = :id::uuid",
-                new MapSqlParameterSource("id", id));
-        audit.record(actor.userId(), "USER_DELETED", "User", id, actor.departmentId(), null);
-        return ResponseEntity.ok(Map.of("success", true));
-    }
 
     @PostMapping("/accept-invite")
     @Transactional

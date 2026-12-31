@@ -1,4 +1,5 @@
 'use client';
+import {DeleteRecord} from '@/components/workspace/Recycle';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Plus, Search, FileText, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -139,7 +140,7 @@ export default function HouseAWBPage() {
                   </div>
                   <div className="flex items-center gap-3 text-xs text-gray-500 dark:text-gray-400">
                     <span>{ha.pieces} pcs</span>
-                    <span>{ha.weight} kg</span>
+                    <span>{ha.weight} kg</span><DeleteRecord item={{module:'house-awb',id:ha.id,label:ha.houseAWBNumber}} refresh={fetchData}/>
                     <StatusBadge status={statusVariant(ha.cargoStatus)} label={ha.cargoStatus.replace(/_/g, ' ')} />
                   </div>
                 </div>

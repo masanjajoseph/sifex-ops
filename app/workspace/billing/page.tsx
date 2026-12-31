@@ -1,4 +1,5 @@
 'use client';
+import {DeleteRecord} from '@/components/workspace/Recycle';
 import { useSession } from 'next-auth/react';
 
 import { useState, useEffect, useCallback } from 'react';
@@ -18,6 +19,7 @@ import { canReceivePayment, receivePayment } from './payment';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
 interface BillingRecord {
+  invoiceNumber: string; invoiceVersion: number;
   id: string;
   houseAWBId?: string;
   masterAWBId?: string;
@@ -203,7 +205,7 @@ export default function BillingPage() {
                 className="grid cursor-pointer grid-cols-2 xl:grid-cols-[1fr_1fr_2fr_1fr_1fr_1fr_240px] gap-4 px-5 py-3 transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/50"
                 onClick={() => router.push(`/workspace/billing/${r.id}`)}
               >
-                <div><p className="text-sm text-gray-900 dark:text-white">#{r.id.slice(0, 8).toUpperCase()}</p></div>
+                <div><p className="text-sm text-gray-900 dark:text-white">#{r.invoiceNumber} {r.invoiceVersion>1 && <small className='text-amber-700'>DUPLICATE</small>}</p></div>
                 <div>
                   <p className="text-sm text-gray-900 dark:text-white">{r.houseAWB?.houseAWBNumber || '-'}</p>
                   {r.houseAWB?.masterAWB?.awbNumber && <p className="text-xs text-gray-400">{r.houseAWB.masterAWB.awbNumber}</p>}
@@ -227,7 +229,7 @@ export default function BillingPage() {
                   {r.signedById && <StatusBadge status="success" label="Signed" />}
                 </div>
                 <div className="col-span-2 flex flex-wrap items-center justify-end gap-1 xl:col-span-1" onClick={e => e.stopPropagation()}>
-                  {mayPay && canReceivePayment(r) && (
+                  <DeleteRecord item={{module:'billing',id:r.id,label:r.invoiceNumber}} refresh={fetchRecords}/>{mayPay && canReceivePayment(r) && (
                     <Button size="sm" variant="default" className="h-7 text-xs" onClick={() => { setPinStep(false); setPayRecord(r); setPayMethod('CASH'); setPayPin(''); setPayError(''); }}>
                       <DollarSign className="mr-1 h-3 w-3" /> Receive Payment
                     </Button>

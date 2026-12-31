@@ -8,10 +8,13 @@ import java.util.UUID;
 /** Runs inside the workflow transaction with the master shipment already locked. */
 final class WarehouseStorage {
     static void assign(NamedParameterJdbcTemplate db, String type, String id, String location) {
+        assign(db,type,id,location,null);
+    }
+    static void assign(NamedParameterJdbcTemplate db,String type,String id,String location,Integer batch) {
         if (!"MasterAWB".equals(type) || location == null || location.isBlank())
             throw new IllegalArgumentException("Choose a shelf for the master shipment.");
         var p =
-                new MapSqlParameterSource("master", UUID.fromString(id))
+                new MapSqlParameterSource("master", UUID.fromString(id)).addValue("batch",batch)
                         .addValue("location", UUID.fromString(location));
         // Serialize competing assignments before computing the weight already on the shelf.
         var shelves =
@@ -33,7 +36,7 @@ for update of l for share of z,s
         var houses =
                 db.queryForList(
                         """
-select id from house_awbs where master_awb_id=:master and deleted_at is null order by id for update
+select id from house_awbs where master_awb_id=:master and (:batch::int is null or release_batch=:batch) and deleted_at is null order by id for update
 """,
                         p,
                         UUID.class);

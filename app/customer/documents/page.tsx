@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, FileText, Download, File, Image } from 'lucide-react';
 import { Logo } from '@/components/ui/Logo';
-import { useCustomer } from '../layout';
+import { useCustomer } from '../context';
 
 export default function CustomerDocuments() {
   const router = useRouter();

@@ -86,6 +86,10 @@ public class MasterAwbController {
                        jsonb_build_object('id', ds.id::text, 'code', ds.code, 'name', ds.name) as "destinationStation",
                        jsonb_build_object('id', cs.id::text, 'code', cs.code, 'name', cs.name) as "currentStation",
                        coalesce((select jsonb_agg(jsonb_build_object('id', h.id::text, 'houseAWBNumber', h.house_awb_number, 'trackingNumber', h.tracking_number,
+                           'storageLabel',(select concat(z.code,' / ',l.code) from warehouse_inventory wi
+                              join storage_locations l on wi.storage_location_id=l.id join warehouse_zones z on z.id=l.zone_id
+                              where wi.house_awb_id=h.id and wi.deleted_at is null and wi.status='RACKED' limit 1),
+                           'releaseBatch',h.release_batch,'releasedAt',h.released_at,'releasedBy', (select concat(first_name,' ',last_name) from users where id=h.released_by),
                            'workflowStatus', h.workflow_status, 'workflowStage', h.workflow_stage::text, 'cargoStatus', h.cargo_status::text,
                            'shipmentType', h.shipment_type::text,
                            'parcels', coalesce((select jsonb_agg(jsonb_build_object('id', p.id::text, 'barcode', p.barcode))
@@ -184,15 +188,7 @@ public class MasterAwbController {
         return stem + String.format("%04d", n + 1);
     }
 
-    @DeleteMapping("/{id}")
-    public ResponseEntity<?> delete(@PathVariable String id, Authentication authentication) {
-        if (authentication == null || !(authentication.getPrincipal() instanceof AuthenticatedUser)) {
-            return ResponseEntity.status(401).body(Map.of("success", false, "error", "Unauthorized"));
-        }
-        int updated = jdbc.update("update master_awbs set deleted_at = now(), updated_at = now() where id = :id::uuid and deleted_at is null", new MapSqlParameterSource("id", UUID.fromString(id)));
-        if (updated == 0) return ResponseEntity.status(404).body(Map.of("success", false, "error", "Master AWB not found"));
-        return ResponseEntity.ok(Map.of("success", true, "data", Map.of("deleted", true)));
-    }
+
 
     @PatchMapping("/{id}")
     public ResponseEntity<?> patch(@PathVariable String id, @RequestBody Map<String, Object> body, Authentication authentication) {
@@ -270,7 +266,7 @@ public class MasterAwbController {
         if ("export".equals(scope)) {
             where.append(" and m.workflow_stage = 'EXPORT' ");
         } else if ("warehouse".equals(scope)) {
-            where.append(" and m.workflow_stage = 'WAREHOUSE' ");
+            where.append(" and (m.workflow_stage = 'WAREHOUSE' or exists(select 1 from house_awbs h where h.master_awb_id=m.id and h.deleted_at is null and h.release_batch is not null and h.workflow_stage='WAREHOUSE')) ");
         } else if ("delivery".equals(scope)) {
             where.append(" and m.workflow_stage = 'DELIVERY' ");
         } else if ("import".equals(scope)) {
@@ -305,6 +301,10 @@ public class MasterAwbController {
                        jsonb_build_object('id', os.id::text, 'code', os.code, 'name', os.name) as "originStation",
                        jsonb_build_object('id', ds.id::text, 'code', ds.code, 'name', ds.name) as "destinationStation",
                        coalesce((select jsonb_agg(jsonb_build_object('id', h.id::text, 'houseAWBNumber', h.house_awb_number, 'trackingNumber', h.tracking_number,
+                           'storageLabel',(select concat(z.code,' / ',l.code) from warehouse_inventory wi
+                              join storage_locations l on wi.storage_location_id=l.id join warehouse_zones z on z.id=l.zone_id
+                              where wi.house_awb_id=h.id and wi.deleted_at is null and wi.status='RACKED' limit 1),
+                           'releaseBatch',h.release_batch,'releasedAt',h.released_at,'releasedBy', (select concat(first_name,' ',last_name) from users where id=h.released_by),
                            'workflowStatus', h.workflow_status, 'workflowStage', h.workflow_stage::text, 'cargoStatus', h.cargo_status::text,
                            'billingStatus', h.billing_status::text, 'warehouseStatus', h.warehouse_status::text,
                            'pieces', h.pieces, 'weight', h.weight, 'chargeableWeight', h.chargeable_weight, 'description', h.description,

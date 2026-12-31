@@ -80,10 +80,87 @@ public class WorkflowService {
         return Optional.of(result);
     }
 
+    private static final Set<String> RELEASES = Set.of("RELEASE_CLEARANCE","CUSTOMS_RELEASED","RESOLVE_HOLD");
+    private static final Set<String> STORAGE = Set.of("RECEIVE_INTO_WAREHOUSE","ASSIGN_SHELF","ASSIGN_BIN");
+
+    // Master lock is held. Scope each transition to the exact membership displayed to the operator.
+    private Map<String,Object> batchTransition(String master, String action, EntityState state,
+          AuthenticatedUser user, Map<String,Object> metadata, UUID requestId) {
+        var p=new MapSqlParameterSource("id",UUID.fromString(master)).addValue("actor",UUID.fromString(user.userId()));
+        var houses=jdbc.queryForList("""
+            select id,release_batch,workflow_status from house_awbs
+            where master_awb_id=:id and deleted_at is null order by id for update
+            """,p);
+        int last=houses.stream().mapToInt(h->h.get("release_batch")==null?0:(int)h.get("release_batch")).max().orElse(0);
+        boolean release=RELEASES.contains(action);
+        if(!release && last==0) return null; // Pre-migration warehouse inventory.
+        if(!release && !STORAGE.contains(action)){
+            if("SEND_TO_DELIVERY".equals(action))throw new IllegalArgumentException("Assign released cargo through warehouse and billing.");
+            if("REPORT_HOLD".equals(action))throw new IllegalArgumentException("Finish the remaining clearance before changing the shipment.");
+            return null;
+        }
+        String from=state.status();
+        List<UUID> selected;
+        int batch;
+        if(release){
+            if(!(metadata.get("houseIds") instanceof List<?> ids) || ids.isEmpty())
+                throw new IllegalArgumentException("Select the House AWBs to release.");
+            selected=ids.stream().map(v->UUID.fromString(v.toString())).toList();
+            var requested=new HashSet<>(selected);
+            if(requested.size()!=selected.size() || houses.stream().filter(h->requested.contains(h.get("id"))
+                  && h.get("release_batch")==null && state.status().equals(h.get("workflow_status"))).count()!=selected.size())
+                throw new IllegalArgumentException("Selection changed or already released. Refresh the shipment.");
+            batch=last+1;
+        }else{
+            if(metadata.get("batch") == null && last>1) throw new IllegalArgumentException("Select a release batch.");
+            batch=metadata.get("batch")==null?1:Integer.parseInt(metadata.get("batch").toString());
+            var members=houses.stream().filter(h->Objects.equals(h.get("release_batch"),batch)).toList();
+            if(members.isEmpty() || members.stream().map(h->h.get("workflow_status")).distinct().count()!=1)
+                throw new IllegalArgumentException("Check the batch status.");
+            from=members.getFirst().get("workflow_status").toString();
+            selected=members.stream().map(h->(UUID)h.get("id")).toList();
+        }
+        var step=WorkflowDefinitions.find(from,action).orElseThrow(()->new IllegalArgumentException("Refresh the shipment. This step is no longer available."));
+        if(!user.hasPermission(step.requiredPermission()))throw new SecurityException("Missing permission: "+step.requiredPermission());
+        String next=step.to(),stage=step.nextStage()!=null?step.nextStage():stageFor(next);
+        p.addValue("batch",batch).addValue("houses",selected).addValue("status",next)
+            .addValue("stage",stage).addValue("cargo",cargoStatusFor(next,action,from));
+        if(release) jdbc.update("update house_awbs set release_batch=:batch,released_at=now(),released_by=:actor where id in (:houses)",p);
+        if(action.startsWith("ASSIGN_")) WarehouseStorage.assign(jdbc,"MasterAWB",master,asString(metadata.get("locationId")),batch);
+        jdbc.update("""
+            update house_awbs set workflow_status=:status,workflow_stage=:stage::"WorkflowStage",
+            cargo_status=:cargo::"CargoStatus",updated_at=now() where id in (:houses)
+            """,p);
+        // Keep the original master at the earliest outstanding step. Never cascade this rollup.
+        var rollup=jdbc.queryForMap("""
+            select workflow_status,workflow_stage,cargo_status from house_awbs where master_awb_id=:id and deleted_at is null
+            order by case when release_batch is null then 0 when workflow_status in ('RELEASED','CUSTOMS_CLEARED') then 1
+              when workflow_status in ('WAREHOUSE','WAREHOUSE_RECEIVING','AWAITING_STORAGE') then 2 else 3 end,id limit 1
+            """,p);
+        jdbc.update("""
+            update master_awbs set workflow_status=:workflow_status,workflow_stage=:workflow_stage::"WorkflowStage",
+                cargo_status=:cargo_status::"CargoStatus",updated_at=now() where id=:id
+            """,new MapSqlParameterSource(rollup).addValue("id",UUID.fromString(master)));
+        var old=new EntityState(from,stageFor(from),false);
+        String audit=insertAudit("MasterAWB",master,action,step,old,user,metadata,stage,requestId);
+        jdbc.update("update audit_logs set metadata=metadata||jsonb_build_object('batch',:batch::int,'houseIds',to_jsonb(array[:houses]::uuid[])) where id=:audit::uuid",p.addValue("audit",audit));
+        for(UUID id:selected)insertTimeline("HouseAWB",id.toString(),action,step,old,user,stage);
+        if(!state.status().equals(rollup.get("workflow_status")))insertTimeline("MasterAWB",master,action,step,old,user,stage);
+        return Map.of("success",true,"entityType","MasterAWB","entityId",master,"newStatus",rollup.get("workflow_status"),
+              "newWorkflowStage",rollup.get("workflow_stage"),"batch",batch,"auditLogId",audit);
+    }
+
     private Map<String,Object> transition(String entityType,String entityId,String action,AuthenticatedUser user,Map<String,Object> metadata, UUID requestId) {
         EntityState state = loadState(entityType, entityId, true);
         var prior = receipt(requestId, entityType, entityId, action, user);
         if (prior.isPresent()) return prior.get();
+        if(RELEASES.contains(action) || STORAGE.contains(action) || action.equals("REPORT_HOLD") || action.equals("SEND_TO_DELIVERY")){
+            if(entityType.equals("MasterAWB")){
+                var scoped=batchTransition(entityId,action,state,user,metadata==null?Map.of():metadata,requestId);
+                if(scoped!=null)return scoped;
+            }else if(entityType.equals("HouseAWB") && Boolean.TRUE.equals(jdbc.queryForObject("select master_awb_id is not null from house_awbs where id=:id::uuid",Map.of("id",entityId),Boolean.class)))
+                throw new IllegalArgumentException("Use the master shipment batch.");
+        }
         if (state.requiresHandoff(action)) throw new SecurityException("Driver and recipient PINs required.");
         WorkflowTransitionDef transition = WorkflowDefinitions.find(state.status(), action)
                 .orElseThrow(() -> new IllegalArgumentException("No valid transition for status " + state.status() + " and action " + action));
@@ -391,7 +468,8 @@ public class WorkflowService {
                  "CUSTOMS_SUBMITTED", "CUSTOMS_ASSESSED", "CUSTOMS_PAID", "CUSTOMS_INSPECTION" -> "UNDER_CLEARANCE";
             case "CUSTOMS_HOLD" -> "CUSTOMS_HOLD";
             case "EXCEPTION" -> "CUSTOMS_QUERY";
-            case "CUSTOMS_CLEARED", "VERIFIED", "WAREHOUSE_RECEIVING", "AWAITING_STORAGE", "STORED" -> "RELEASED";
+            case "UNDER_CLEARANCE" -> "UNDER_CLEARANCE";
+            case "WAREHOUSE", "RELEASED", "CUSTOMS_CLEARED", "VERIFIED", "WAREHOUSE_RECEIVING", "AWAITING_STORAGE", "STORED" -> "RELEASED";
             case "INVOICE_GENERATED", "WAITING_PAYMENT", "PAID", "WAITING_DELIVERY", "RIDER_ASSIGNED",
                  "WAITING_ASSIGNMENT" -> "AWAITING_DELIVERY";
             case "STARTED", "OUT_FOR_DELIVERY" -> "OUT_FOR_DELIVERY";

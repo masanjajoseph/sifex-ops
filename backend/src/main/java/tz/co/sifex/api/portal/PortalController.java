@@ -138,7 +138,7 @@ order by created_at
                 "billingRecords",
                 db.queryForList(
                         """
-select id,status::text as status,total_amount as "totalAmount",currency,paid_amount as "paidAmount",
+select invoice_label(invoice_number) as "invoiceNumber",invoice_version as "invoiceVersion", id,status::text as status,total_amount as "totalAmount",currency,paid_amount as "paidAmount",
  remaining_amount as "remainingAmount",created_at as "createdAt" from billing_records
 where customer_id=:customer and house_awb_id=:id and deleted_at is null
 """,
@@ -162,7 +162,7 @@ and status in ('ASSIGNED','STARTED','ARRIVED','DELIVERED','COMPLETED') order by 
         var rows =
                 list(
                         """
-select b.id,b.status::text as status,b.total_amount as "totalAmount",b.currency,b.paid_amount as "paidAmount",
+select invoice_label(b.invoice_number) as "invoiceNumber",b.invoice_version as "invoiceVersion", b.id,b.status::text as status,b.total_amount as "totalAmount",b.currency,b.paid_amount as "paidAmount",
   b.remaining_amount as "remainingAmount",b.created_at as "createdAt",b.signed_at as "signedAt",
   case when h.id is not null then json_build_object('houseAWBNumber',h.house_awb_number) end as "houseAWB",
   coalesce((select json_agg(json_build_object('type',type,'amount',amount,'description',description))

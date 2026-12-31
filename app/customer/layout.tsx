@@ -1,34 +1,12 @@
 'use client';
 import { ConnectionNotice } from '@/components/pwa/ConnectionNotice';
 
-import { useState, useEffect, createContext, useContext } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Home, Package, Receipt, MessageCircle } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 
-interface Customer {
-  id: string;
-  name: string;
-  code: string;
-  email?: string | null;
-  phone?: string | null;
-  type: string;
-}
-
-interface CustomerContextType {
-  customer: Customer | null;
-  loading: boolean;
-  logout: () => Promise<void>;
-}
-
-const CustomerContext = createContext<CustomerContextType>({
-  customer: null,
-  loading: true,
-  logout: async () => {},
-});
-
-export const useCustomer = () => useContext(CustomerContext);
-
+import {CustomerContext,type Customer} from './context';
 export default function CustomerLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
